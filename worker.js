@@ -17,6 +17,29 @@ function isAuthorizedAdmin(request, env) {
   return key.length > 0 && expected.length > 0 && key === expected;
 }
 
+
+async function ensureContentPostsTable(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS content_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      post_id TEXT UNIQUE,
+      post_type TEXT,
+      category TEXT,
+      title_en TEXT,
+      title_hi TEXT,
+      body_en TEXT,
+      body_hi TEXT,
+      meta_json TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    )`
+  ).run();
+  // If an older content_posts table existed without `category` or `meta_json`, add them safely
+  await env.DB.prepare("ALTER TABLE content_posts ADD COLUMN category TEXT").run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE content_posts ADD COLUMN meta_json TEXT").run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE content_posts ADD COLUMN title_hi TEXT").run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE content_posts ADD COLUMN body_hi TEXT").run().catch(() => {});
+}
+
 function parseJsonSafe(str, fallback) {
   try {
     return str ? JSON.parse(str) : fallback;
@@ -513,6 +536,7 @@ export default {
 
       // Content posts (current affairs, jobs, notes)
       if (path === "/api/content" && request.method === "GET") {
+        await ensureContentPostsTable(env);
         const postType = url.searchParams.get("type") || "";
         let sql = "SELECT * FROM content_posts WHERE 1=1";
         const binds = [];
@@ -526,6 +550,7 @@ export default {
         if (!isAuthorizedAdmin(request, env)) {
           return jsonResponse({ ok: false, error: "Unauthorized admin key" }, 401);
         }
+        await ensureContentPostsTable(env);
         const body = await request.json();
         await env.DB.prepare(
           `INSERT OR REPLACE INTO content_posts
@@ -549,6 +574,7 @@ export default {
         if (!isAuthorizedAdmin(request, env)) {
           return jsonResponse({ ok: false, error: "Unauthorized admin key" }, 401);
         }
+        await ensureContentPostsTable(env);
         const body = await request.json();
         const postId = String(body.post_id || "").trim();
         if (!postId) return jsonResponse({ ok: false, error: "post_id required" }, 400);
@@ -674,6 +700,7 @@ export default {
           return jsonResponse({ ok: false, error: "payment_id and login_id are required" }, 400);
         }
 
+        await ensureContentPostsTable(env);
         // Prevent duplicate replay of same paymentId
         const existingPay = await env.DB.prepare(
           "SELECT id FROM content_posts WHERE post_id = ?"
