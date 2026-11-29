@@ -3414,3 +3414,88 @@ window.exportAllDataExcel = async function (type) {
     return prevCreateTest.apply(this, arguments);
   };
 })();
+
+
+// =========================================================================
+// CUSTOM / SUGGESTED TEST TYPE CARD NAME IN TAB 3 (ANY NAME OR SUGGESTED)
+// =========================================================================
+(function initCustomTestTypeCardFieldV12() {
+  const SUGGESTED_CARDS = [
+    "Full Length Mock Test",
+    "Mini Mock / Speed Booster",
+    "Chapter / Topic-wise Test",
+    "Previous Year Paper (PYP)",
+    "Sectional / Subject Test",
+    "NCERT / Foundation Quiz",
+    "Memory Based Paper",
+    "Current Affairs & Static GK"
+  ];
+
+  function mountTestTypeCardInput() {
+    const tabTests = document.getElementById("tab-tests");
+    if (!tabTests || document.getElementById("tExamTypeName")) return;
+    const subCatInput = document.getElementById("tSubCat");
+    const row = subCatInput ? subCatInput.closest(".form-row") : null;
+    if (!row) return;
+
+    const dlId = "tgSuggestedCardNamesList";
+    if (!document.getElementById(dlId)) {
+      const dl = document.createElement("datalist");
+      dl.id = dlId;
+      dl.innerHTML = SUGGESTED_CARDS.map(n => `<option value="${n}"></option>`).join("");
+      document.body.appendChild(dl);
+    }
+
+    const col = document.createElement("div");
+    col.innerHTML = `
+      <label>Test Type / Card Name (Any Name or Pick)</label>
+      <input type="text" id="tExamTypeName" list="${dlId}" placeholder="e.g. Full Length Mock Test or custom card" />
+    `;
+    row.appendChild(col);
+  }
+
+  // Ensure whatever card/type name admin enters is preserved in both Firestore and D1 test payload
+  const origCreateTestFn = window.createTestFromExcel;
+  if (typeof origCreateTestFn === "function") {
+    window.createTestFromExcel = async function () {
+      const cardVal = (document.getElementById("tExamTypeName")?.value || "").trim();
+      if (cardVal && window.TG_ADMIN_API && typeof window.TG_ADMIN_API.saveMockTest === "function") {
+        const prevSave = window.TG_ADMIN_API.saveMockTest;
+        window.TG_ADMIN_API.saveMockTest = async function (payload) {
+          payload.exam_type_name = cardVal;
+          try {
+            const parsed = JSON.parse(payload.title_hi || "{}");
+            parsed.examTypeName = cardVal;
+            payload.title_hi = JSON.stringify(parsed);
+          } catch {}
+          try {
+            return await prevSave.call(this, payload);
+          } finally {
+            window.TG_ADMIN_API.saveMockTest = prevSave;
+          }
+        };
+      }
+
+      // Hook Firestore setDoc on `tests` so custom examName is written cleanly if test doc is created there
+      const origSetDoc = window.setDoc;
+      if (cardVal && typeof origSetDoc === "function") {
+        window.setDoc = function (ref, data, opts) {
+          if (ref && ref.path && ref.path.startsWith("tests/") && data && typeof data === "object" && !data.examName) {
+            data.examName = cardVal;
+          }
+          return origSetDoc.apply(this, arguments);
+        };
+      }
+
+      try {
+        return await origCreateTestFn.apply(this, arguments);
+      } finally {
+        if (cardVal && origSetDoc) {
+          window.setDoc = origSetDoc;
+        }
+      }
+    };
+  }
+
+  setTimeout(mountTestTypeCardInput, 400);
+})();
