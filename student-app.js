@@ -2543,7 +2543,8 @@ window.loadTestsForSubCat = function(subCat, pillElement, fromUrl = false) {
             else if(lowerName.includes('full')) icon = '✅';
             else if(lowerName.includes('chapter') || lowerName.includes('topic')) icon = '📚';
 
-            examNameContainer.innerHTML += `<div class="exam-name-card" onclick="loadTestsForExamName('${ename}', this)"><div class="e-icon">${icon}</div><div class="e-title">${ename}</div></div>`;
+            const safeEname = String(ename).replace(/'/g, "\'");
+            examNameContainer.innerHTML += `<div class="exam-name-card" onclick="loadTestsForExamName('${safeEname}', this)"><div class="e-icon">${icon}</div><div class="e-title">${ename}</div></div>`;
         });
         document.getElementById('testListContainer').innerHTML = `<p style="text-align:center; color:#666; padding:20px;">Select a Test Type above to view tests.</p>`;
     } else {
@@ -2565,7 +2566,7 @@ window.loadTestsForExamName = function(examName, cardElement) {
     let normalizedMain = nav.mainCat.toLowerCase().replace("exams", "").trim();
     let normalizedSub = nav.subCat.toLowerCase().trim();
 
-    const filteredTests = allTests.filter(t => t.mainCat && t.subCat && t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain && t.subCat.toLowerCase().trim() === normalizedSub && t.examName === examName);
+    const filteredTests = allTests.filter(t => t.mainCat && t.subCat && t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain && t.subCat.toLowerCase().trim() === normalizedSub && String(t.examName || "").trim().toLowerCase() === String(examName || "").trim().toLowerCase());
     renderTestList(filteredTests, false);
 };
 
