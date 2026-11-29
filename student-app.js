@@ -6741,3 +6741,36 @@ window.backToMockTestsView = function () {
     };
   }
 })();
+
+
+// Merge D1 current_affairs_mcq items into allCA on student portal
+(function initStudentD1CaMcqMerge() {
+  const origShowCaFn = window.showCurrentAffairs;
+  if (typeof origShowCaFn === "function") {
+    window.showCurrentAffairs = async function () {
+      await origShowCaFn.apply(this, arguments);
+      try {
+        const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+        const res = await fetch(`${base}/api/content?type=current_affairs_mcq`);
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.posts)) {
+          data.posts.forEach((p, idx) => {
+            let meta = {};
+            try { meta = JSON.parse(p.meta_json || "{}"); } catch {}
+            const list = Array.isArray(meta.items) ? meta.items : [];
+            list.forEach((it, j) => {
+              const idKey = `d1_camcq_${p.post_id}_${idx}_${j}`;
+              if (!allCA.some(x => x.id === idKey)) {
+                allCA.push({ id: idKey, ...it });
+              }
+            });
+          });
+          const activeTab = document.querySelector(".ca-tab.active");
+          const tabType = activeTab && activeTab.innerText.includes("Daily") ? "Daily"
+            : (activeTab && activeTab.innerText.includes("Monthly") ? "Monthly" : "Articles");
+          filterCA(tabType, activeTab || document.querySelector(".ca-tab"));
+        }
+      } catch (e) {}
+    };
+  }
+})();

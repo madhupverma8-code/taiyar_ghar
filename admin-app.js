@@ -3499,3 +3499,349 @@ window.exportAllDataExcel = async function (type) {
 
   setTimeout(mountTestTypeCardInput, 400);
 })();
+
+
+// =========================================================================
+// FIX V38: DIRECT CA SINGLE + BULK UPLOAD WITH FIRESTORE + CLOUDFLARE D1 MIRROR
+// =========================================================================
+(function initDirectCaWithD1Fallback() {
+  async function mirrorCaMcqsToD1(rowsList) {
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    const key = window.TG_ADMIN_API?.getAdminKey() || localStorage.getItem("tg_admin_key_override") || "";
+    const res = await fetch(base + "/api/content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+      body: JSON.stringify({
+        post_id: "ca_mcq_batch_" + Date.now(),
+        post_type: "current_affairs_mcq",
+        category: "Daily Current Affairs",
+        title_en: "Direct CA MCQs",
+        title_hi: "करंट अफेयर्स प्रश्न",
+        body_en: "",
+        body_hi: "",
+        meta: { items: rowsList, savedAt: new Date().toISOString() }
+      })
+    });
+    return res.json();
+  }
+
+  window.saveDirectCaQuestion = async function () {
+    const todayIso = new Date().toISOString().split("T")[0];
+    const dateVal = document.getElementById("dcaDate")?.value || todayIso;
+    const topicVal = document.getElementById("dcaTopic")?.value.trim() || "Current Affairs";
+    const ansIdx = Number(document.getElementById("dcaAns")?.value || 0);
+    const qEn = document.getElementById("dcaQEn")?.value.trim() || "";
+    const qHi = document.getElementById("dcaQHi")?.value.trim() || "";
+    const optsEn = [
+      document.getElementById("dcaOaEn")?.value.trim() || "",
+      document.getElementById("dcaObEn")?.value.trim() || "",
+      document.getElementById("dcaOcEn")?.value.trim() || "",
+      document.getElementById("dcaOdEn")?.value.trim() || ""
+    ];
+    const optsHi = [
+      document.getElementById("dcaOaHi")?.value.trim() || "",
+      document.getElementById("dcaObHi")?.value.trim() || "",
+      document.getElementById("dcaOcHi")?.value.trim() || "",
+      document.getElementById("dcaOdHi")?.value.trim() || ""
+    ];
+    const expEn = document.getElementById("dcaExpEn")?.value.trim() || "";
+    const expHi = document.getElementById("dcaExpHi")?.value.trim() || "";
+    const msg = document.getElementById("dcaSaveMsg");
+
+    if (!qEn && !qHi) {
+      alert("Please enter the question in English or Hindi.");
+      return;
+    }
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Saving question...";
+
+    const itemObj = {
+      type: "Daily",
+      title: topicVal,
+      titleHi: topicVal,
+      date: dateVal,
+      question: qEn || qHi,
+      questionHi: qHi || qEn,
+      options: optsEn.map((o, i) => o || optsHi[i] || ""),
+      optionsHi: optsHi.map((o, i) => o || optsEn[i] || ""),
+      correctAnswer: ansIdx,
+      explanation: expEn || expHi,
+      explanationHi: expHi || expEn,
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      let fsOk = false;
+      try {
+        await Promise.race([
+          db.collection("current_affairs").add(itemObj),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 5000))
+        ]);
+        fsOk = true;
+      } catch (e) {}
+
+      const d1Res = await mirrorCaMcqsToD1([itemObj]);
+      if (!fsOk && (!d1Res || !d1Res.ok)) {
+        throw new Error((d1Res && d1Res.error) || "Missing or insufficient permissions");
+      }
+
+      msg.style.color = "#166534";
+      msg.innerText = "✅ Direct CA Objective Question Published!";
+      ["dcaQEn", "dcaQHi", "dcaOaEn", "dcaObEn", "dcaOcEn", "dcaOdEn", "dcaOaHi", "dcaObHi", "dcaOcHi", "dcaOdHi", "dcaExpEn", "dcaExpHi"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    }
+  };
+
+  window.bulkUploadDirectCaExcel = async function () {
+    const todayIso = new Date().toISOString().split("T")[0];
+    const fileInput = document.getElementById("dcaExcelFile");
+    const defDate = document.getElementById("dcaBulkDate")?.value || todayIso;
+    const msg = document.getElementById("dcaBulkMsg");
+    if (!fileInput || !fileInput.files.length) {
+      alert("Please select an Excel or CSV file.");
+      return;
+    }
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Uploading CA MCQs...";
+    try {
+      const data = await fileInput.files[0].arrayBuffer();
+      const wb = XLSX.read(data);
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      if (!rows.length) { msg.innerText = "File is empty."; return; }
+
+      const items = [];
+      rows.forEach(r => {
+        const qEn = String(r.Question || r["Question En"] || r.question_en || "").trim();
+        const qHi = String(r.QuestionHi || r["Question Hi"] || r.question_hi || "").trim();
+        if (!qEn && !qHi) return;
+        const ansChar = String(r.CorrectOption || r.Answer || r.correct_option || "A").trim().toUpperCase();
+        const ansIdx = { A: 0, B: 1, C: 2, D: 3 }[ansChar] ?? 0;
+        const dStr = String(r.Date || r.date || defDate).trim();
+        const topic = String(r.Topic || r.Category || r.topic || "Current Affairs").trim();
+        items.push({
+          type: "Daily",
+          title: topic,
+          titleHi: topic,
+          date: dStr,
+          question: qEn || qHi,
+          questionHi: qHi || qEn,
+          options: [
+            String(r.OptionA || r.OptionAHi || "").trim(),
+            String(r.OptionB || r.OptionBHi || "").trim(),
+            String(r.OptionC || r.OptionCHi || "").trim(),
+            String(r.OptionD || r.OptionDHi || "").trim()
+          ],
+          optionsHi: [
+            String(r.OptionAHi || r.OptionA || "").trim(),
+            String(r.OptionBHi || r.OptionB || "").trim(),
+            String(r.OptionCHi || r.OptionC || "").trim(),
+            String(r.OptionDHi || r.OptionD || "").trim()
+          ],
+          correctAnswer: ansIdx,
+          explanation: String(r.Explanation || r.ExplanationHi || "").trim(),
+          explanationHi: String(r.ExplanationHi || r.Explanation || "").trim(),
+          createdAt: new Date().toISOString()
+        });
+      });
+
+      if (!items.length) {
+        msg.style.color = "#dc2626";
+        msg.innerText = "No valid rows found in CSV/Excel.";
+        return;
+      }
+
+      let fsCount = 0;
+      try {
+        const batch = db.batch();
+        items.forEach(item => {
+          const ref = db.collection("current_affairs").doc();
+          batch.set(ref, item);
+        });
+        await Promise.race([
+          batch.commit(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 6000))
+        ]);
+        fsCount = items.length;
+      } catch (fsErr) {
+        console.warn("Firestore batch blocked/timed out, using D1 fallback:", fsErr);
+      }
+
+      const d1Res = await mirrorCaMcqsToD1(items);
+      if (fsCount === 0 && (!d1Res || !d1Res.ok)) {
+        throw new Error((d1Res && d1Res.error) || "Missing or insufficient permissions");
+      }
+
+      msg.style.color = "#166534";
+      msg.innerText = `✅ Uploaded ${items.length} Bilingual Current Affairs MCQs!`;
+      fileInput.value = "";
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    }
+  };
+})();
+
+
+// =========================================================================
+// FIX V39: CASE-INSENSITIVE CSV/EXCEL PARSER + AUTO ADMIN-KEY RETRY ON D1
+// =========================================================================
+(function initRobustDirectCaUploadV39() {
+  function pickCol(row, keys) {
+    if (!row || typeof row !== "object") return "";
+    const lowerMap = {};
+    Object.keys(row).forEach(k => {
+      lowerMap[String(k).trim().toLowerCase().replace(/[^a-z0-9]/g, "")] = row[k];
+    });
+    for (const candidate of keys) {
+      const norm = String(candidate).trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (lowerMap[norm] !== undefined && lowerMap[norm] !== null && String(lowerMap[norm]).trim() !== "") {
+        return String(lowerMap[norm]).trim();
+      }
+    }
+    return "";
+  }
+
+  async function sendCaItemsToD1(itemsList, allowPromptKey = true) {
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    let key = window.TG_ADMIN_API?.getAdminKey() || localStorage.getItem("tg_admin_key_override") || "";
+
+    const postOnce = async (apiKeyVal) => {
+      const res = await fetch(base + "/api/content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": apiKeyVal },
+        body: JSON.stringify({
+          post_id: "ca_mcq_batch_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+          post_type: "current_affairs_mcq",
+          category: "Daily Current Affairs",
+          title_en: "Direct CA MCQs",
+          title_hi: "करंट अफेयर्स प्रश्न",
+          body_en: "",
+          body_hi: "",
+          meta: { items: itemsList, savedAt: new Date().toISOString() }
+        })
+      });
+      return res.json();
+    };
+
+    let data = await postOnce(key);
+    if ((!data || !data.ok) && allowPromptKey && String(data?.error || "").toLowerCase().includes("unauth")) {
+      const entered = prompt("Firestore permission blocked; Cloudflare D1 ADMIN_API_KEY daalein:");
+      if (entered && entered.trim()) {
+        key = entered.trim();
+        localStorage.setItem("tg_admin_key_override", key);
+        if (window.TG_ADMIN_API?.setAdminKey) window.TG_ADMIN_API.setAdminKey(key);
+        data = await postOnce(key);
+      }
+    }
+    return data;
+  }
+
+  window.bulkUploadDirectCaExcel = async function () {
+    const todayIso = new Date().toISOString().split("T")[0];
+    const fileInput = document.getElementById("dcaExcelFile");
+    const defDate = document.getElementById("dcaBulkDate")?.value || todayIso;
+    const msg = document.getElementById("dcaBulkMsg");
+    const btn = document.getElementById("btnBulkDirectCaQ");
+
+    if (!fileInput || !fileInput.files.length) {
+      alert("Please select an Excel or CSV file.");
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    if (msg) { msg.style.color = "#1d4ed8"; msg.innerText = "Uploading CA MCQs..."; }
+
+    try {
+      const data = await fileInput.files[0].arrayBuffer();
+      const wb = XLSX.read(data);
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      if (!rows.length) {
+        if (msg) { msg.style.color = "#dc2626"; msg.innerText = "File is empty."; }
+        return;
+      }
+
+      const items = [];
+      rows.forEach(r => {
+        const qEn = pickCol(r, ["Question", "QuestionEn", "Question_En", "q", "question_en"]);
+        const qHi = pickCol(r, ["QuestionHi", "Question_Hi", "qHi", "question_hi"]);
+        if (!qEn && !qHi) return;
+
+        const ansChar = pickCol(r, ["CorrectOption", "Answer", "Ans", "correct_option"]).toUpperCase();
+        const ansIdx = ({ A: 0, B: 1, C: 2, D: 3, "1": 0, "2": 1, "3": 2, "4": 3 }[ansChar]) ?? 0;
+        const dStr = pickCol(r, ["Date", "date"]) || defDate;
+        const topic = pickCol(r, ["Topic", "Category", "Title", "topic"]) || "Current Affairs";
+
+        const oaEn = pickCol(r, ["OptionA", "Option_A", "OptA"]);
+        const obEn = pickCol(r, ["OptionB", "Option_B", "OptB"]);
+        const ocEn = pickCol(r, ["OptionC", "Option_C", "OptC"]);
+        const odEn = pickCol(r, ["OptionD", "Option_D", "OptD"]);
+
+        const oaHi = pickCol(r, ["OptionAHi", "Option_A_Hi", "OptAHi"]) || oaEn;
+        const obHi = pickCol(r, ["OptionBHi", "Option_B_Hi", "OptBHi"]) || obEn;
+        const ocHi = pickCol(r, ["OptionCHi", "Option_C_Hi", "OptCHi"]) || ocEn;
+        const odHi = pickCol(r, ["OptionDHi", "Option_D_Hi", "OptDHi"]) || odEn;
+
+        const expEn = pickCol(r, ["Explanation", "ExplanationEn", "Explanation_En", "exp"]);
+        const expHi = pickCol(r, ["ExplanationHi", "Explanation_Hi", "expHi"]) || expEn;
+
+        items.push({
+          type: "Daily",
+          title: topic,
+          titleHi: topic,
+          date: dStr,
+          question: qEn || qHi,
+          questionHi: qHi || qEn,
+          options: [oaEn || oaHi, obEn || obHi, ocEn || ocHi, odEn || odHi],
+          optionsHi: [oaHi, obHi, ocHi, odHi],
+          correctAnswer: ansIdx,
+          explanation: expEn || expHi,
+          explanationHi: expHi,
+          createdAt: new Date().toISOString()
+        });
+      });
+
+      if (!items.length) {
+        if (msg) { msg.style.color = "#dc2626"; msg.innerText = "No valid Question rows found in file."; }
+        return;
+      }
+
+      let fsSaved = false;
+      try {
+        const batch = db.batch();
+        items.forEach(item => {
+          batch.set(db.collection("current_affairs").doc(), item);
+        });
+        await Promise.race([
+          batch.commit(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore permission/timeout")), 6000))
+        ]);
+        fsSaved = true;
+      } catch (fsErr) {
+        console.warn("Firestore CA bulk write fallback:", fsErr);
+      }
+
+      const d1Res = await sendCaItemsToD1(items, true);
+      if (!fsSaved && (!d1Res || !d1Res.ok)) {
+        throw new Error((d1Res && d1Res.error) || "Missing or insufficient permissions");
+      }
+
+      if (msg) {
+        msg.style.color = "#166534";
+        msg.innerText = `✅ Uploaded ${items.length} Bilingual Current Affairs MCQs!`;
+      }
+      fileInput.value = "";
+    } catch (err) {
+      if (msg) {
+        msg.style.color = "#dc2626";
+        msg.innerText = "Error: " + (err.message || err);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+})();
