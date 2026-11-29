@@ -6189,8 +6189,7 @@ window.backToMockTestsView = function () {
         letters[q.ans] || "A"
       ].join(",");
     });
-    const csv = [header.join(","), ...rows].join("
-");
+    const csv = [header.join(","), ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
