@@ -2467,14 +2467,38 @@ window.openCategory = async function(mainCat, fromUrl = false) {
     nav.mainCat = mainCat;
 
     let normalizedMain = mainCat.toLowerCase().replace("exams", "").trim();
-    let subCats = allExamCategories.filter(c => c.mainCat && c.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain).map(c => c.subCat);
+    const expandedCats = [];
+    (allExamCategories || []).forEach(c => {
+      if (!c) return;
+      const mCat = String(c.mainCat || c.name || "").trim();
+      if (mCat && c.subCat) {
+        expandedCats.push({ mainCat: mCat, subCat: String(c.subCat).trim(), examName: c.examName || "" });
+      }
+      if (mCat && Array.isArray(c.subCategories)) {
+        c.subCategories.forEach(sc => {
+          if (sc) expandedCats.push({ mainCat: mCat, subCat: String(sc).trim(), examName: "" });
+        });
+      }
+    });
 
-    const testSubCats = allTests.filter(t => t.mainCat && t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain).map(t => t.subCat);
+    let subCats = expandedCats
+      .filter(c => c.mainCat && c.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain)
+      .map(c => c.subCat);
+
+    const testSubCats = allTests
+      .filter(t => t.mainCat && t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain)
+      .map(t => t.subCat);
     subCats = [...new Set([...subCats, ...testSubCats])].filter(Boolean);
 
     let pillsHtml = "";
-    if(subCats.length > 0) subCats.forEach(sc => pillsHtml += `<div class="sub-cat-pill" onclick="loadTestsForSubCat('${sc}', this)">${sc}</div>`);
-    else pillsHtml = `<p style="color:#666; font-style:italic;">No sub-categories added yet for this exam.</p>`;
+    if(subCats.length > 0) {
+      subCats.forEach(sc => {
+        const safeSc = String(sc).replace(/'/g, "\'");
+        pillsHtml += `<div class="sub-cat-pill" onclick="loadTestsForSubCat('${safeSc}', this)">${sc}</div>`;
+      });
+    } else {
+      pillsHtml = `<div style="padding:18px 20px; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:12px; color:#475569; font-weight:600;">Coming Soon</div>`;
+    }
 
     document.getElementById('subCatTitle').innerText = mainCat + " - Select Exam Type";
     document.getElementById('subCatPills').innerHTML = pillsHtml;
@@ -2547,7 +2571,7 @@ window.loadTestsForExamName = function(examName, cardElement) {
 
 function renderTestList(filtered, showExamBadge = false) {
     let html = "";
-    if(filtered.length === 0) html = `<p style="text-align:center; color:#666; padding:20px;">No tests uploaded in this section yet. Please check back soon!</p>`;
+    if(filtered.length === 0) html = `<div style="text-align:center; padding:34px 20px; background:#F8FAFC; border:1.5px dashed #CBD5E1; border-radius:14px;"><div style="font-size:18px; font-weight:800; color:#1E1B4B;">Coming Soon</div><div style="font-size:13px; color:#64748B; margin-top:4px;">Tests for this section will be available soon.</div></div>`;
     else {
         filtered.forEach(t => {
             const lookupId = t.testId || t.id;
@@ -6546,4 +6570,173 @@ window.backToMockTestsView = function () {
     };
   }
   setTimeout(mergeD1ExamCategories, 1400);
+})();
+
+
+// =========================================================================
+// FIX V36: FAST PARALLEL STARTUP + INSTANT CACHE + SUB-CATEGORY EXPANSION
+// =========================================================================
+(function initFastParallelStartupAndCategories() {
+  const api = () => window.TG_STUDENT_API;
+
+  function expandAndRegisterCategories(catItems) {
+    (catItems || []).forEach(item => {
+      if (!item) return;
+      const mName = String(item.mainCat || item.name || "").trim();
+      const subs = Array.isArray(item.subCategories)
+        ? item.subCategories
+        : (item.subCat ? [String(item.subCat).trim()] : []);
+      if (!mName) return;
+
+      const normNew = mName.toLowerCase().replace(/\bexams?\b/g, "").trim();
+      const exists = defaultMainCategories.some(c => {
+        const normDef = String(c.name || "").toLowerCase().replace(/\bexams?\b/g, "").trim();
+        return normDef === normNew;
+      });
+      if (!exists) {
+        defaultMainCategories.push({
+          name: mName,
+          icon: "📚",
+          gradient: "linear-gradient(135deg, #3730A3 0%, #4F46E5 100%)",
+          subText: subs.slice(0, 4).join(", ") || "Explore Tests"
+        });
+      }
+      subs.forEach(sc => {
+        if (!sc) return;
+        const already = allExamCategories.some(x =>
+          String(x.mainCat || "").toLowerCase() === mName.toLowerCase() &&
+          String(x.subCat || "").toLowerCase() === String(sc).toLowerCase()
+        );
+        if (!already) {
+          allExamCategories.push({ mainCat: mName, subCat: String(sc).trim(), examName: "" });
+        }
+      });
+    });
+  }
+
+  // Instant cache hydrate so Ctrl+Shift+R or Login shows UI in <150ms while fresh data syncs in parallel
+  try {
+    const cachedCats = JSON.parse(localStorage.getItem("tg_cache_cats_v36") || "[]");
+    if (Array.isArray(cachedCats) && cachedCats.length > 0) {
+      expandAndRegisterCategories(cachedCats);
+      renderMainCategories();
+    }
+  } catch (e) {}
+
+  async function syncParallelD1Data() {
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    const [testsRes, catsRes] = await Promise.all([
+      (api() ? api().getTests("") : fetch(base + "/api/tests").then(r => r.json())).catch(() => null),
+      fetch(base + "/api/content?type=exam_category").then(r => r.json()).catch(() => null)
+    ]);
+
+    if (testsRes && testsRes.ok && Array.isArray(testsRes.tests)) {
+      const existingIds = new Set(allTests.map(t => String(t.testId || t.id)));
+      testsRes.tests.forEach(row => {
+        if (existingIds.has(String(row.test_id))) return;
+        let extra = {};
+        try { extra = JSON.parse(row.title_hi || "{}"); } catch {}
+        const posMark = Number(extra.posMark || 1);
+        const negMark = Number(row.negative_marking || 0);
+        allTests.unshift({
+          id: row.test_id,
+          testId: row.test_id,
+          source: "d1",
+          testName: row.title_en || row.test_id,
+          examName: row.title_en || row.test_id,
+          mainCat: row.category || "General",
+          subCat: extra.subCat || row.category || "General",
+          isLive: extra.isLive ? "Yes" : "No",
+          liveEnd: extra.liveEndTime || "",
+          liveReleaseTime: extra.liveEndTime || "",
+          isFree: Number(row.is_paid) === 0 ? "Yes" : "No",
+          duration: Number(row.duration_mins || 60),
+          marks: Number(row.total_marks || 100),
+          positiveMark: posMark,
+          negativeMark: negMark,
+          overallCutoff: (extra.overallCutoff !== undefined && extra.overallCutoff !== null) ? Number(extra.overallCutoff) : null,
+          sectionalMode: Boolean(extra.sectionalMode),
+          sectionalConfig: Array.isArray(extra.sectionalConfig) ? extra.sectionalConfig : [],
+          hasNegative: negMark > 0 ? "Yes" : "No",
+          language: "Both"
+        });
+      });
+    }
+
+    const combinedCats = [];
+    (allExamCategories || []).forEach(c => combinedCats.push(c));
+    if (catsRes && catsRes.ok && Array.isArray(catsRes.posts)) {
+      catsRes.posts.forEach(p => {
+        let meta = {};
+        try { meta = JSON.parse(p.meta_json || "{}"); } catch {}
+        combinedCats.push({
+          mainCat: meta.name || meta.mainCat || p.title_en || "",
+          subCategories: Array.isArray(meta.subCategories) ? meta.subCategories : []
+        });
+      });
+    }
+
+    expandAndRegisterCategories(combinedCats);
+    try { localStorage.setItem("tg_cache_cats_v36", JSON.stringify(combinedCats.slice(0, 120))); } catch (e) {}
+
+    renderLiveTestsShowcase();
+    renderMainCategories();
+  }
+
+  // Wrap fetchSettingsAndTests once so Firestore + D1 run cleanly in parallel without duplicate slow timers
+  const baseFetch = window.fetchSettingsAndTests;
+  if (typeof baseFetch === "function") {
+    window.fetchSettingsAndTests = async function () {
+      try {
+        userPastResults = {};
+        const setSnap = await getDoc(doc(db, "settings", "global")).catch(() => null);
+        if (setSnap && setSnap.exists()) appSettings = setSnap.data();
+        else appSettings = { Plan3_MRP: "149", Plan3_Price: "99", Plan6_MRP: "249", Plan6_Price: "199", Plan12_MRP: "399", Plan12_Price: "249" };
+        syncSubscriptionPlansFromSettings();
+
+        const [testSnap, catSnap, resSnap] = await Promise.all([
+          getDocs(collection(db, "tests")).catch(() => ({ docs: [] })),
+          getDocs(collection(db, "exam_categories")).catch(() => ({ docs: [] })),
+          (isLoggedIn && currentStudent && currentStudent.loginId)
+            ? getDocs(query(collection(db, "results"), where("loginId", "==", String(currentStudent.loginId).trim()))).catch(() => ({ forEach: () => {} }))
+            : Promise.resolve({ forEach: () => {} })
+        ]);
+
+        allTests = testSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        allExamCategories = [];
+        catSnap.docs.forEach(d => {
+          const data = d.data() || {};
+          if (data.mainCat && data.subCat) {
+            allExamCategories.push({ mainCat: data.mainCat, subCat: data.subCat, examName: data.examName || "" });
+          }
+          if (data.name && Array.isArray(data.subCategories)) {
+            data.subCategories.forEach(sc => {
+              if (sc) allExamCategories.push({ mainCat: data.name, subCat: sc, examName: "" });
+            });
+          }
+        });
+
+        if (isLoggedIn && currentStudent && currentStudent.loginId && resSnap && typeof resSnap.forEach === "function") {
+          const activeLoginId = String(currentStudent.loginId).trim();
+          resSnap.forEach(docItem => {
+            const data = docItem.data();
+            if (data.loginId && String(data.loginId).trim() === activeLoginId && data.testId) {
+              if (!userPastResults[data.testId] || new Date(data.timestamp) > new Date(userPastResults[data.testId].timestamp)) {
+                userPastResults[data.testId] = data;
+              }
+            }
+          });
+        }
+
+        isDataLoaded = true;
+        await syncParallelD1Data();
+        if (isLoggedIn) {
+          await fetchDashboardData();
+        }
+        checkUrlRouting();
+      } catch (e) {
+        console.log("Fast fetch error:", e);
+      }
+    };
+  }
 })();
