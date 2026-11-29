@@ -6044,7 +6044,7 @@ window.backToMockTestsView = function () {
     const headerTitle = document.getElementById("biDashTitle");
     const headerMeta = document.getElementById("biDashCandidateMeta");
     if (headerTitle) {
-      headerTitle.innerHTML = `<span style="display:inline-flex; align-items:center; gap:8px;"><img src="logo.png" alt="TaiyariGhar" style="height:24px; border-radius:4px;" onerror="this.style.display='none'" /> TaiyariGhar — ${d.testName}</span>`;
+      headerTitle.innerText = d.testName;
     }
     if (headerMeta) {
       headerMeta.innerText = `www.taiyarighar.in • Candidate: ${d.studentName} (${d.loginId}) • Target: ${d.targetExam}`;
@@ -6055,20 +6055,6 @@ window.backToMockTestsView = function () {
     const sillyMistakes = d.diffStats.Easy.wrong;
 
     content.innerHTML = `
-      <!-- Top Website Branding Strip -->
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#1e1b4b; color:#ffffff; padding:12px 16px; border-radius:12px; margin-bottom:14px;">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <img src="logo.png" alt="TaiyariGhar" style="height:28px; border-radius:6px; background:#fff; padding:2px;" onerror="this.style.display='none'" />
-          <div>
-            <div style="font-size:15px; font-weight:800;">TaiyariGhar Executive BI Report</div>
-            <div style="font-size:11.5px; color:#c7d2fe;">www.taiyarighar.in</div>
-          </div>
-        </div>
-        <div style="text-align:right; font-size:12px;">
-          <div><strong>${d.studentName}</strong> (${d.loginId})</div>
-          <div style="color:#a5b4fc;">Overall Percentile: <strong>${d.overallPercentile}%ile</strong></div>
-        </div>
-      </div>
 
       <!-- 4 Primary Executive KPIs -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
@@ -6132,7 +6118,7 @@ window.backToMockTestsView = function () {
       <!-- Sectional Cutoff, Percentile & Strict Sectional Timer Audit Table -->
       <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px; margin-bottom:12px; overflow-x:auto;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-          <strong style="font-size:13.5px; color:#0f172a;">📊 Sectional Cutoff, Percentile &amp; Timer Performance (SSC / Bank / UPSI)</strong>
+          <strong style="font-size:13.5px; color:#0f172a;">📊 Sectional Cutoff, Percentile &amp; Timer Performance</strong>
           <button type="button" class="btn btn-outline btn-sm" onclick="downloadStudentBiCsv()">⬇️ Download Detailed CSV Report</button>
         </div>
         <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
@@ -6267,4 +6253,214 @@ window.backToMockTestsView = function () {
     container.innerHTML = html;
     showScreen("solutionsScreen");
   };
+
+
+  // Print / Save exact Executive BI Dashboard (100% matching on-screen modal)
+  window.saveBiDashboardReport = function () {
+    const d = computeExecutiveBiReport();
+    const originUrl = (window.location && window.location.origin && window.location.origin.startsWith("http"))
+      ? window.location.origin
+      : "https://www.taiyarighar.in";
+    const logoSrc = `${originUrl}/logo.png`;
+    const yourScoreBarW = d.totalMarksVal > 0 ? Math.min(100, Math.max(5, Math.round((Number(d.scoreVal) / d.totalMarksVal) * 100))) : 5;
+    const topperScoreBarW = d.totalMarksVal > 0 ? Math.min(100, Math.max(10, Math.round((d.topperScore / d.totalMarksVal) * 100))) : 85;
+    const sillyMistakes = d.diffStats.Easy.wrong;
+
+    const diffRowsHtml = ["Easy", "Medium", "Hard"].map(lvl => {
+      const st = d.diffStats[lvl];
+      const att = st.correct + st.wrong;
+      const acc = att > 0 ? Math.round((st.correct / att) * 100) : 0;
+      const barColor = lvl === "Easy" ? "#10b981" : (lvl === "Medium" ? "#f59e0b" : "#6366f1");
+      return `<div style="margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+          <span>${lvl} (${st.total} Qs)</span>
+          <span>${st.correct}✔ / ${st.wrong}✘ (${acc}% Acc)</span>
+        </div>
+        <div style="height:9px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:3px;"><div style="width:${acc}%; height:100%; background:${barColor};"></div></div>
+      </div>`;
+    }).join("");
+
+    const secRowsHtml = d.sections.map(s => `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:8px;"><strong>${s.name}</strong><br><small>${s.correct}✔ ${s.wrong}✘ ${s.skipped} Skip</small></td>
+        <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.cutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
+        <td style="padding:8px; font-weight:800; color:#4338ca;">${s.percentile}%ile</td>
+        <td style="padding:8px;">You: ${s.scoreStr} (${s.yourSecMin}m)<br><small style="color:#059669;">Topper: ${s.topperSecScore} (${s.topperSecMin}m)</small></td>
+        <td style="padding:8px; font-weight:600;">${s.timeAuditNote}</td>
+        <td style="padding:8px;"><span style="padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:${s.safeZone ? '#dcfce7' : '#fef3c7'}; color:${s.safeZone ? '#166534' : '#92400e'};">${s.safeZone ? 'Safe Zone' : 'Needs Practice'}</span></td>
+      </tr>
+    `).join("");
+
+    const html = `<!DOCTYPE html><html><head><title>TaiyariGhar BI Report - ${d.testName}</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+      body { font-family: 'Poppins', 'Inter', Arial, sans-serif; background: #F1F5F9; color: #0F172A; padding: 18px; }
+      .sheet { max-width: 960px; margin: 0 auto; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 16px; padding: 20px; }
+      .top-bar { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid #E2E8F0; margin-bottom: 14px; }
+      .brand { display: flex; align-items: center; gap: 10px; }
+      .brand img { height: 32px; width: auto; border-radius: 6px; }
+      .brand-title { font-size: 17px; font-weight: 800; color: #1E1B4B; }
+      .badge { font-size: 11px; font-weight: 700; color: #4338CA; background: #EEF2FF; padding: 3px 9px; border-radius: 6px; }
+      .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+      .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th { background: #F1F5F9; text-align: left; color: #1E293B; padding: 8px; }
+      @media print { body { background: #FFFFFF; padding: 0; } .sheet { border: none; padding: 10px; } }
+    </style></head><body>
+    <div class="sheet">
+      <div class="top-bar">
+        <div>
+          <div class="brand">
+            <img src="${logoSrc}" alt="TaiyariGhar" onerror="this.style.display='none'" />
+            <span class="brand-title">TaiyariGhar</span>
+            <span class="badge">BI PERFORMANCE DASHBOARD</span>
+          </div>
+          <div style="font-size:18px; font-weight:800; color:#0F172A; margin-top:6px;">${d.testName}</div>
+          <div style="font-size:12px; color:#475569; margin-top:2px;">www.taiyarighar.in • Candidate: <strong>${d.studentName}</strong> (${d.loginId}) • Target: ${d.targetExam}</div>
+        </div>
+        <div style="text-align:right; font-size:12px; color:#4338CA; font-weight:700;">
+          Overall Percentile<br><span style="font-size:20px; color:#059669;">${d.overallPercentile}%ile</span>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #4f46e5; border-radius:10px; padding:12px;">
+          <div style="font-size:10px; font-weight:700; color:#64748b;">OVERALL SCORE</div>
+          <div style="font-size:17px; font-weight:800; color:#0f172a;">${d.scoreVal} / ${d.totalMarksVal}</div>
+          <div style="font-size:11px; color:#4f46e5; font-weight:700;">Percentage: ${d.percentVal}%</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #10b981; border-radius:10px; padding:12px;">
+          <div style="font-size:10px; font-weight:700; color:#64748b;">ALL-INDIA PERCENTILE</div>
+          <div style="font-size:17px; font-weight:800; color:#059669;">${d.overallPercentile}%ile</div>
+          <div style="font-size:11px; color:#475569;">Rank ${d.rankVal} of ${d.totalStudVal}</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #0ea5e9; border-radius:10px; padding:12px;">
+          <div style="font-size:10px; font-weight:700; color:#64748b;">ACCURACY &amp; ATTEMPT</div>
+          <div style="font-size:17px; font-weight:800; color:#0369a1;">${d.accuracyPct}%</div>
+          <div style="font-size:11px; color:#475569;">${d.correct} Right • ${d.wrong} Wrong • ${d.skipped} Skip</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid ${sillyMistakes > 0 ? '#ef4444' : '#10b981'}; border-radius:10px; padding:12px;">
+          <div style="font-size:10px; font-weight:700; color:#64748b;">SILLY MISTAKES (EASY Qs)</div>
+          <div style="font-size:17px; font-weight:800; color:${sillyMistakes > 0 ? '#dc2626' : '#059669'};">${sillyMistakes} Mistakes</div>
+          <div style="font-size:11px; color:#475569;">Avg Speed: ${d.avgSec}s / Q</div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px;">
+          <strong style="font-size:13px; color:#0f172a; display:block; margin-bottom:10px;">🏆 Topper vs. You (Benchmark Comparison)</strong>
+          <div style="margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;"><span>You (${d.studentName})</span><span>${d.scoreVal} Marks (${Math.round(d.totalSec / 60)}m)</span></div>
+            <div style="height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:4px;"><div style="width:${yourScoreBarW}%; height:100%; background:#4f46e5;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:#059669;"><span>Top 10% Toppers Avg</span><span>${d.topperScore} Marks (${Math.round(d.topperTimeSec / 60)}m)</span></div>
+            <div style="height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:4px;"><div style="width:${topperScoreBarW}%; height:100%; background:#10b981;"></div></div>
+          </div>
+          <div style="margin-top:10px; font-size:11.5px; color:#475569; background:#f8fafc; padding:8px; border-radius:6px;">
+            Gap with Topper: <strong>${Math.max(0, (d.topperScore - Number(d.scoreVal))).toFixed(1)} Marks</strong>
+          </div>
+        </div>
+
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px;">
+          <strong style="font-size:13px; color:#0f172a; display:block; margin-bottom:10px;">🎯 Difficulty-Level Accuracy (Easy / Medium / Hard)</strong>
+          ${diffRowsHtml}
+        </div>
+      </div>
+
+      <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px; margin-bottom:12px;">
+        <strong style="font-size:13px; color:#0f172a; display:block; margin-bottom:10px;">📊 Sectional Cutoff, Percentile &amp; Timer Performance</strong>
+        <table>
+          <thead>
+            <tr>
+              <th>Section</th>
+              <th>Score / Cutoff</th>
+              <th>Section %ile</th>
+              <th>Topper vs You</th>
+              <th>Section Timer Audit</th>
+              <th>Zone</th>
+            </tr>
+          </thead>
+          <tbody>${secRowsHtml}</tbody>
+        </table>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#64748b; padding-top:8px; border-top:1px solid #e2e8f0;">
+        <span>TaiyariGhar — Mehnat Aapki, Saath Hamara</span>
+        <span><strong>www.taiyarighar.in</strong></span>
+      </div>
+    </div>
+    </body></html>`;
+
+    const w = window.open("", "_blank");
+    if (w) {
+      w.document.write(html);
+      w.document.close();
+      w.onload = function () { setTimeout(() => w.print(), 250); };
+      setTimeout(() => { try { w.print(); } catch (e) {} }, 600);
+    }
+  };
+
+})();
+
+
+// =========================================================================
+// MERGE CLOUDFLARE D1 CONTENT POSTS (CA ARTICLES, JOBS, STUDY NOTES)
+// =========================================================================
+(function initStudentD1ContentMerge() {
+  async function fetchD1Posts(postType) {
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/content?type=${encodeURIComponent(postType)}`);
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.posts)) {
+        return data.posts.map(p => {
+          let meta = {};
+          try { meta = JSON.parse(p.meta_json || "{}"); } catch {}
+          return { id: p.post_id, ...meta };
+        });
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  const origShowCA = window.showCurrentAffairs;
+  if (typeof origShowCA === "function") {
+    window.showCurrentAffairs = async function () {
+      await origShowCA.apply(this, arguments);
+      const d1Arts = await fetchD1Posts("ca_article");
+      if (d1Arts.length > 0) {
+        const seen = new Set(allCaArticles.map(a => a.id));
+        d1Arts.forEach(item => { if (item.id && !seen.has(item.id)) allCaArticles.unshift(item); });
+        allCaArticles.sort((a, b) => new Date(b.createdAt || b.date || 0) - new Date(a.createdAt || a.date || 0));
+        filterCA("Articles", document.querySelector(".ca-tab"));
+      }
+    };
+  }
+
+  const origOpenUpd = window.openUpdatesHub;
+  if (typeof origOpenUpd === "function") {
+    window.openUpdatesHub = async function () {
+      await origOpenUpd.apply(this, arguments);
+      const d1Jobs = await fetchD1Posts("job_update");
+      if (d1Jobs.length > 0) {
+        const seen = new Set(allJobUpdates.map(j => j.id));
+        d1Jobs.forEach(item => { if (item.id && !seen.has(item.id)) allJobUpdates.unshift(item); });
+        filterUpdates("All", document.querySelector(".upd-tab"));
+      }
+    };
+  }
+
+  const origOpenSn = window.openStudyNotesHub;
+  if (typeof origOpenSn === "function") {
+    window.openStudyNotesHub = async function () {
+      await origOpenSn.apply(this, arguments);
+      const d1Notes = await fetchD1Posts("study_note");
+      if (d1Notes.length > 0) {
+        const seen = new Set(allStudyNotes.map(n => n.id));
+        d1Notes.forEach(item => { if (item.id && !seen.has(item.id)) allStudyNotes.unshift(item); });
+        filterStudyNotes("All", document.querySelector(".sn-tab"));
+      }
+    };
+  }
 })();

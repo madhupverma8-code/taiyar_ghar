@@ -2436,16 +2436,19 @@ window.exportAllDataExcel = async function (type) {
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <label style="display:flex; align-items:center; gap:8px; font-weight:700; color:#1e1b4b; cursor:pointer; margin:0;">
           <input type="checkbox" id="tSectionalModeChk" onchange="toggleSectionalBuilderRows()" style="width:16px; height:16px;" />
-          Enable Strict Sectional Timer &amp; Sectional Cutoff (SSC / Banking / UPSI Pattern)
+          Enable Strict Sectional Timer &amp; Sectional Cutoff
         </label>
-        <span style="font-size:12px; color:#4f46e5; font-weight:600;">Excel me <code>Section</code> aur <code>Difficulty</code> (Easy/Medium/Hard) columns bhi support hain</span>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('tSectionalModeChk').checked=true; toggleSectionalBuilderRows(); addTestSectionalRow('', 15, 10);">+ Add Section &amp; Cutoff</button>
+          <span style="font-size:12px; color:#4f46e5; font-weight:600;">Excel me <code>Section</code> &amp; <code>Difficulty</code> columns supported</span>
+        </div>
       </div>
-      <div id="tSectionalRowsWrap" class="hidden" style="margin-top:12px;">
+      <div id="tSectionalRowsWrap" style="display:none; margin-top:12px;">
         <p style="font-size:12.5px; color:#475569; margin-bottom:8px;">
           Har section ka naam (Excel ke <strong>Section</strong> column se match hona chahiye), uska locked time (minutes), aur qualifying cutoff marks set karein:
         </p>
         <div id="tSectionalRowsList"></div>
-        <button type="button" class="btn btn-outline btn-sm" onclick="addTestSectionalRow()" style="margin-top:6px;">+ Add Section</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="addTestSectionalRow('', 15, 10)" style="margin-top:6px;">+ Add More Section</button>
       </div>
     `;
     anchorParent.parentNode.insertBefore(box, anchorParent);
@@ -2455,12 +2458,11 @@ window.exportAllDataExcel = async function (type) {
     const chk = document.getElementById("tSectionalModeChk");
     const wrap = document.getElementById("tSectionalRowsWrap");
     if (!chk || !wrap) return;
+    wrap.style.display = chk.checked ? "block" : "none";
     wrap.classList.toggle("hidden", !chk.checked);
     if (chk.checked && document.getElementById("tSectionalRowsList")?.children.length === 0) {
-      addTestSectionalRow("General Hindi", 15, 14);
-      addTestSectionalRow("Reasoning", 15, 14);
-      addTestSectionalRow("Numerical Ability", 15, 14);
-      addTestSectionalRow("General Knowledge", 15, 14);
+      addTestSectionalRow("Section 1", 15, 10);
+      addTestSectionalRow("Section 2", 15, 10);
     }
   };
 
@@ -2987,4 +2989,203 @@ window.exportAllDataExcel = async function (type) {
     injectSectionalConfigIntoTestTab();
     injectMasterBiTab();
   }, 400);
+})();
+
+
+// =========================================================================
+// RELIABLE CONTENT PUBLISHER (FIRESTORE + CLOUDFLARE D1 FALLBACK & ERROR GUARD)
+// =========================================================================
+(function initReliableAdminPublishers() {
+  async function saveContentToWorkerD1(postType, postId, category, titleEn, titleHi, bodyEn, bodyHi, metaObj) {
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    const key = window.TG_ADMIN_API?.getAdminKey() || localStorage.getItem("tg_admin_key_override") || "";
+    const res = await fetch(base + "/api/content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+      body: JSON.stringify({
+        post_id: postId,
+        post_type: postType,
+        category: category || "",
+        title_en: titleEn || "",
+        title_hi: titleHi || titleEn || "",
+        body_en: bodyEn || "",
+        body_hi: bodyHi || bodyEn || "",
+        meta: metaObj || {}
+      })
+    });
+    return res.json();
+  }
+
+  window.publishCaArticle = async function () {
+    const title = document.getElementById("caArtTitle").value.trim();
+    const titleHi = document.getElementById("caArtTitleHi").value.trim();
+    const category = document.getElementById("caArtCat").value.trim() || "Daily Current Affairs";
+    const date = document.getElementById("caArtDate").value.trim() || new Date().toISOString().split("T")[0];
+    const pdfLink = document.getElementById("caArtPdf").value.trim();
+    const content = document.getElementById("caArtBody").value.trim();
+    const contentHi = document.getElementById("caArtBodyHi").value.trim();
+    const msg = document.getElementById("caArtMsg");
+    const btn = document.getElementById("btnSaveCaArt");
+
+    if (!title || (!content && !contentHi)) {
+      alert("Please enter headline and article content.");
+      return;
+    }
+
+    const questions = [];
+    document.querySelectorAll(".ca-q-editor-card").forEach(card => {
+      const q = card.querySelector(".caq-en").value.trim();
+      const qHi = card.querySelector(".caq-hi").value.trim();
+      const ans = Number(card.querySelector(".caq-ans").value) || 0;
+      const options = [
+        card.querySelector(".caq-oa").value.trim(),
+        card.querySelector(".caq-ob").value.trim(),
+        card.querySelector(".caq-oc").value.trim(),
+        card.querySelector(".caq-od").value.trim()
+      ];
+      const optionsHi = [
+        card.querySelector(".caq-oahi").value.trim(),
+        card.querySelector(".caq-obhi").value.trim(),
+        card.querySelector(".caq-ochi").value.trim(),
+        card.querySelector(".caq-odhi").value.trim()
+      ];
+      const exp = card.querySelector(".caq-exp").value.trim();
+      const expHi = card.querySelector(".caq-exphi").value.trim();
+      if (q || qHi) questions.push({ q, qHi, ans, options, optionsHi, exp, expHi });
+    });
+
+    if (btn) btn.disabled = true;
+    msg.style.color = "#1d4ed8";
+    msg.innerText = editingCaDocId ? "Updating article..." : "Publishing article...";
+
+    const docId = editingCaDocId || ("ca_" + Date.now());
+    const payload = {
+      title, titleHi, category, date, pdfLink, content, contentHi, questions,
+      summary: (content || contentHi).replace(/<[^>]+>/g, "").slice(0, 220),
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      let saved = false;
+      try {
+        await Promise.race([
+          db.collection("ca_articles").doc(docId).set(payload, { merge: true }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 6000))
+        ]);
+        saved = true;
+      } catch (fsErr) {
+        console.warn("Firestore CA save fallback to D1:", fsErr);
+      }
+
+      // Always mirror to Cloudflare D1 /api/content so it never fails even if Firestore rules block unauthenticated writes
+      const d1Res = await saveContentToWorkerD1("ca_article", docId, category, title, titleHi, content, contentHi, payload);
+      if (!saved && (!d1Res || !d1Res.ok)) {
+        throw new Error((d1Res && d1Res.error) || "Could not save Current Affairs article.");
+      }
+
+      msg.style.color = "#166534";
+      msg.innerText = editingCaDocId ? "✅ Current Affairs Article Updated!" : "✅ Current Affairs Article Published!";
+      if (typeof cancelEditCaArticle === "function") cancelEditCaArticle();
+      if (typeof loadUpdatesData === "function") loadUpdatesData();
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.publishJobWithLinks = async function () {
+    const category = document.getElementById("jobCat").value;
+    const title = document.getElementById("jobTitle").value.trim();
+    const titleHi = document.getElementById("jobTitleHi").value.trim();
+    const date = document.getElementById("jobDate").value.trim() || new Date().toISOString().split("T")[0];
+    const description = document.getElementById("jobDesc").value.trim();
+    const descriptionHi = document.getElementById("jobDescHi").value.trim();
+    const msg = document.getElementById("jobPubMsg");
+    const btn = document.getElementById("btnSaveJob");
+
+    if (!title) { alert("Please enter Post / Exam Headline."); return; }
+    const links = [];
+    document.querySelectorAll(".job-link-row").forEach(row => {
+      const label = row.querySelector(".jl-label").value.trim();
+      const url = row.querySelector(".jl-url").value.trim();
+      if (label && url) links.push({ label, url });
+    });
+
+    if (btn) btn.disabled = true;
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Publishing...";
+
+    const docId = editingJobDocId || ("job_" + Date.now());
+    const payload = {
+      category, title, titleHi, date, description, descriptionHi, links,
+      link: links.length > 0 ? links[0].url : "",
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      let saved = false;
+      try {
+        await Promise.race([
+          db.collection("job_updates").doc(docId).set(payload, { merge: true }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 6000))
+        ]);
+        saved = true;
+      } catch (e) {}
+
+      const d1Res = await saveContentToWorkerD1("job_update", docId, category, title, titleHi, description, descriptionHi, payload);
+      if (!saved && (!d1Res || !d1Res.ok)) throw new Error((d1Res && d1Res.error) || "Save failed");
+
+      msg.style.color = "#166534";
+      msg.innerText = "✅ Published Successfully!";
+      if (typeof cancelEditJob === "function") cancelEditJob();
+      if (typeof loadUpdatesData === "function") loadUpdatesData();
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.publishStudyNote = async function () {
+    const category = document.getElementById("snCat").value;
+    const title = document.getElementById("snTitle").value.trim();
+    const date = document.getElementById("snDate").value.trim() || new Date().toISOString().split("T")[0];
+    const pdfLink = document.getElementById("snPdf").value.trim();
+    const content = document.getElementById("snBody").value.trim();
+    const msg = document.getElementById("snPubMsg");
+
+    if (!title || !content) { alert("Please enter title and study notes content."); return; }
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Publishing...";
+
+    const docId = "sn_" + Date.now();
+    const payload = { category, title, date, pdfLink, content, createdAt: new Date().toISOString() };
+    try {
+      let saved = false;
+      try {
+        await Promise.race([
+          db.collection("study_notes").doc(docId).set(payload),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 6000))
+        ]);
+        saved = true;
+      } catch (e) {}
+
+      const d1Res = await saveContentToWorkerD1("study_note", docId, category, title, title, content, content, payload);
+      if (!saved && (!d1Res || !d1Res.ok)) throw new Error((d1Res && d1Res.error) || "Save failed");
+
+      msg.style.color = "#166534";
+      msg.innerText = "✅ Study Note Published!";
+      document.getElementById("snTitle").value = "";
+      document.getElementById("snBody").value = "";
+      if (typeof loadUpdatesData === "function") loadUpdatesData();
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    }
+  };
 })();
