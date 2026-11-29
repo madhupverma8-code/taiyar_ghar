@@ -4551,6 +4551,7 @@ Abhi join karein: ${link}`;
           marks: Number(row.total_marks || 100),
           positiveMark: posMark,
           negativeMark: negMark,
+          overallCutoff: (extra.overallCutoff !== undefined && extra.overallCutoff !== null) ? Number(extra.overallCutoff) : null,
           sectionalMode: Boolean(extra.sectionalMode),
           sectionalConfig: Array.isArray(extra.sectionalConfig) ? extra.sectionalConfig : [],
           hasNegative: negMark > 0 ? "Yes" : "No",
@@ -5969,10 +5970,20 @@ window.backToMockTestsView = function () {
     const topperScore = Number(Math.min(totalMarksVal, Math.max(scoreVal * 1.15, totalMarksVal * 0.82)).toFixed(1));
     const topperTimeSec = Math.max(totalQ * 22, Math.round(totalSec * 0.82));
 
+    const testMetaObj = (allTests || []).find(t => String(t.testId || t.id) === String(currentTestId)) || {};
+    const adminOverallCutoff = (testMetaObj.overallCutoff !== undefined && testMetaObj.overallCutoff !== null && testMetaObj.overallCutoff !== "")
+      ? Number(testMetaObj.overallCutoff)
+      : null;
+
     const sections = Object.values(secMap).map(s => {
       const sPct = s.maxMarks > 0 ? Math.max(0, (s.score / s.maxMarks) * 100) : 0;
       const sPercentile = Math.min(99.9, Math.max(8.0, sPct * 0.95 + 4.5)).toFixed(1);
-      const passedCutoff = s.cutoff > 0 ? s.score >= s.cutoff : sPct >= 40;
+      const effectiveCutoff = s.cutoff > 0
+        ? Number(s.cutoff)
+        : (adminOverallCutoff !== null && Object.keys(secMap).length === 1
+            ? adminOverallCutoff
+            : Number((s.maxMarks * 0.40).toFixed(1)));
+      const passedCutoff = s.score >= effectiveCutoff;
       const safeZone = Number(sPercentile) >= 75 && passedCutoff;
 
       // Sectional Timer Completion Audit Note
@@ -5996,6 +6007,7 @@ window.backToMockTestsView = function () {
         ...s,
         scoreStr: s.score.toFixed(2),
         percentile: sPercentile,
+        effectiveCutoff,
         passedCutoff,
         safeZone,
         timeAuditNote,
@@ -6136,7 +6148,7 @@ window.backToMockTestsView = function () {
             ${d.sections.map(s => `
               <tr style="border-bottom:1px solid #e2e8f0;">
                 <td style="padding:8px;"><strong>${s.name}</strong><br><small>${s.correct}✔ ${s.wrong}✘ ${s.skipped} Skip</small></td>
-                <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.cutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
+                <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.effectiveCutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
                 <td style="padding:8px; font-weight:800; color:#4338ca;">${s.percentile}%ile</td>
                 <td style="padding:8px;">You: ${s.scoreStr} (${s.yourSecMin}m)<br><small style="color:#059669;">Topper: ${s.topperSecScore} (${s.topperSecMin}m)</small></td>
                 <td style="padding:8px; font-weight:600;">${s.timeAuditNote}</td>
@@ -6283,7 +6295,7 @@ window.backToMockTestsView = function () {
     const secRowsHtml = d.sections.map(s => `
       <tr style="border-bottom:1px solid #e2e8f0;">
         <td style="padding:8px;"><strong>${s.name}</strong><br><small>${s.correct}✔ ${s.wrong}✘ ${s.skipped} Skip</small></td>
-        <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.cutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
+        <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.effectiveCutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
         <td style="padding:8px; font-weight:800; color:#4338ca;">${s.percentile}%ile</td>
         <td style="padding:8px;">You: ${s.scoreStr} (${s.yourSecMin}m)<br><small style="color:#059669;">Topper: ${s.topperSecScore} (${s.topperSecMin}m)</small></td>
         <td style="padding:8px; font-weight:600;">${s.timeAuditNote}</td>
@@ -6463,4 +6475,75 @@ window.backToMockTestsView = function () {
       }
     };
   }
+})();
+
+
+// =========================================================================
+// MERGE CLOUDFLARE D1 EXAM CATEGORIES INTO STUDENT PORTAL
+// =========================================================================
+(function initStudentD1CategoriesMerge() {
+  async function mergeD1ExamCategories() {
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/content?type=exam_category`);
+      const data = await res.json();
+      if (!data || !data.ok || !Array.isArray(data.posts)) return;
+
+      data.posts.forEach(p => {
+        let meta = {};
+        try { meta = JSON.parse(p.meta_json || "{}"); } catch {}
+        const mainName = String(meta.name || meta.mainCat || p.title_en || "").trim();
+        const subs = Array.isArray(meta.subCategories) ? meta.subCategories : [];
+        if (!mainName) return;
+
+        // Add to defaultMainCategories if not present so card shows on Home & Dashboard
+        const existsInDefault = defaultMainCategories.some(c =>
+          c.name.toLowerCase().replace("exams", "").trim() === mainName.toLowerCase().replace("exams", "").trim()
+        );
+        if (!existsInDefault) {
+          defaultMainCategories.push({
+            name: mainName,
+            icon: "📚",
+            gradient: "linear-gradient(135deg, #3730A3 0%, #4F46E5 100%)",
+            subText: subs.slice(0, 4).join(", ") || "Explore Tests"
+          });
+        }
+
+        subs.forEach(sc => {
+          if (sc) allExamCategories.push({ mainCat: mainName, subCat: sc, examName: "" });
+        });
+      });
+
+      // Also support legacy Firestore docs stored with { name, subCategories }
+      allExamCategories.forEach(item => {
+        if (item && item.name && Array.isArray(item.subCategories)) {
+          const exists = defaultMainCategories.some(c =>
+            c.name.toLowerCase().replace("exams", "").trim() === item.name.toLowerCase().replace("exams", "").trim()
+          );
+          if (!exists) {
+            defaultMainCategories.push({
+              name: item.name,
+              icon: "📚",
+              gradient: "linear-gradient(135deg, #3730A3 0%, #4F46E5 100%)",
+              subText: item.subCategories.slice(0, 4).join(", ") || "Explore Tests"
+            });
+          }
+          item.subCategories.forEach(sc => {
+            if (sc) allExamCategories.push({ mainCat: item.name, subCat: sc, examName: "" });
+          });
+        }
+      });
+
+      renderMainCategories();
+    } catch (e) {}
+  }
+
+  const origFetchAll = window.fetchSettingsAndTests;
+  if (typeof origFetchAll === "function") {
+    window.fetchSettingsAndTests = async function (...args) {
+      await origFetchAll.apply(this, args);
+      await mergeD1ExamCategories();
+    };
+  }
+  setTimeout(mergeD1ExamCategories, 1400);
 })();

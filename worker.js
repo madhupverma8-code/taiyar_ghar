@@ -442,6 +442,7 @@ export default {
           isLive: Boolean(body.is_live),
           liveEndTime: String(body.live_end_time || ""),
           posMark: Number(body.pos_mark || 1),
+          overallCutoff: body.overall_cutoff !== undefined && body.overall_cutoff !== null && body.overall_cutoff !== "" ? Number(body.overall_cutoff) : null,
           sectionalMode: Boolean(body.sectional_mode),
           sectionalConfig: Array.isArray(body.sectional_config) ? body.sectional_config : [],
           questionCount: Array.isArray(body.questions) ? body.questions.length : 0,
@@ -541,6 +542,18 @@ export default {
           JSON.stringify(body.meta || {})
         ).run();
         return jsonResponse({ ok: true, post_id: body.post_id });
+      }
+
+
+      if (path === "/api/content/delete" && request.method === "POST") {
+        if (!isAuthorizedAdmin(request, env)) {
+          return jsonResponse({ ok: false, error: "Unauthorized admin key" }, 401);
+        }
+        const body = await request.json();
+        const postId = String(body.post_id || "").trim();
+        if (!postId) return jsonResponse({ ok: false, error: "post_id required" }, 400);
+        await env.DB.prepare("DELETE FROM content_posts WHERE post_id = ?").bind(postId).run();
+        return jsonResponse({ ok: true, deleted: postId });
       }
 
       // Subject-wise PYQs (public/free access, supports multi-exam & year metadata)

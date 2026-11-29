@@ -3189,3 +3189,228 @@ window.exportAllDataExcel = async function (type) {
     }
   };
 })();
+
+
+// =========================================================================
+// FIX V35: EXAM CATEGORIES (D1 + FIRESTORE), OVERALL QUALIFYING CUTOFF & RELIABLE SAVES
+// =========================================================================
+(function initV35ExamCategoriesAndCutoff() {
+  const adminApi = () => window.TG_ADMIN_API;
+
+  async function saveD1Content(postType, postId, category, titleEn, metaObj) {
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    const key = adminApi()?.getAdminKey() || localStorage.getItem("tg_admin_key_override") || "";
+    const res = await fetch(base + "/api/content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+      body: JSON.stringify({
+        post_id: postId,
+        post_type: postType,
+        category: category || "",
+        title_en: titleEn || "",
+        title_hi: titleEn || "",
+        body_en: "",
+        body_hi: "",
+        meta: metaObj || {}
+      })
+    });
+    return res.json();
+  }
+
+  async function fetchD1Content(postType) {
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const res = await fetch(`${base}/api/content?type=${encodeURIComponent(postType)}`);
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.posts)) {
+        return data.posts.map(p => {
+          let meta = {};
+          try { meta = JSON.parse(p.meta_json || "{}"); } catch {}
+          return { docId: p.post_id, source: "d1", ...meta };
+        });
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  window.loadCategoriesData = async function () {
+    const [snap, d1Cats] = await Promise.all([
+      safeGet("exam_categories"),
+      fetchD1Content("exam_category")
+    ]);
+
+    const mergedMap = new Map();
+    snap.docs.forEach(d => {
+      const data = d.data() || {};
+      const resolvedName = String(data.name || data.mainCat || "").trim();
+      const resolvedSubs = Array.isArray(data.subCategories)
+        ? data.subCategories
+        : (data.subCat ? [String(data.subCat).trim()] : []);
+      if (!resolvedName && !resolvedSubs.length) return;
+      const key = (resolvedName || d.id).toLowerCase();
+      if (!mergedMap.has(key)) {
+        mergedMap.set(key, {
+          docId: d.id,
+          source: "firebase",
+          name: resolvedName || d.id,
+          subCategories: [...resolvedSubs],
+          order: Number(data.order || 99)
+        });
+      } else {
+        const ex = mergedMap.get(key);
+        resolvedSubs.forEach(s => { if (s && !ex.subCategories.includes(s)) ex.subCategories.push(s); });
+      }
+    });
+
+    d1Cats.forEach(c => {
+      const resolvedName = String(c.name || c.mainCat || "").trim();
+      if (!resolvedName) return;
+      const key = resolvedName.toLowerCase();
+      const subs = Array.isArray(c.subCategories) ? c.subCategories : [];
+      if (!mergedMap.has(key)) {
+        mergedMap.set(key, {
+          docId: c.docId,
+          source: "d1",
+          name: resolvedName,
+          subCategories: [...subs],
+          order: Number(c.order || 99)
+        });
+      } else {
+        const ex = mergedMap.get(key);
+        ex.docId = c.docId;
+        ex.order = Number(c.order || ex.order || 99);
+        subs.forEach(s => { if (s && !ex.subCategories.includes(s)) ex.subCategories.push(s); });
+      }
+    });
+
+    cacheCategories = Array.from(mergedMap.values()).sort((a, b) => (a.order || 99) - (b.order || 99));
+    renderCategoriesTable();
+  };
+
+  window.saveExamCategory = async function () {
+    const mainName = document.getElementById("catMainName").value.trim();
+    const subRaw = document.getElementById("catSubList").value.trim();
+    const order = Number(document.getElementById("catOrder").value) || 1;
+    const msg = document.getElementById("catSaveMsg");
+    const btn = document.querySelector("#tab-categories button.btn-primary");
+
+    if (!mainName) {
+      alert("Please enter Main Category Name.");
+      return;
+    }
+    const subCategories = subRaw ? subRaw.split(",").map(s => s.trim()).filter(Boolean) : [];
+    const docId = "cat_" + mainName.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+    if (btn) btn.disabled = true;
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Saving category...";
+
+    const payload = {
+      name: mainName,
+      mainCat: mainName,
+      subCategories,
+      order,
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      let fsOk = false;
+      try {
+        await Promise.race([
+          db.collection("exam_categories").doc(docId).set(payload, { merge: true }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Firestore timeout")), 5000))
+        ]);
+        fsOk = true;
+      } catch (e) {}
+
+      const d1Resp = await saveD1Content("exam_category", docId, mainName, mainName, payload);
+      if (!fsOk && (!d1Resp || !d1Resp.ok)) {
+        throw new Error((d1Resp && d1Resp.error) || "Category save failed");
+      }
+
+      msg.style.color = "#166534";
+      msg.innerText = "✅ Category Saved!";
+      document.getElementById("catMainName").value = "";
+      document.getElementById("catSubList").value = "";
+      await loadCategoriesData();
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.renderCategoriesTable = function () {
+    const q = (document.getElementById("catSearchBox")?.value || "").toLowerCase();
+    const body = document.getElementById("categoriesTableBody");
+    if (!body) return;
+    const list = cacheCategories.filter(c =>
+      !q ||
+      (c.name || "").toLowerCase().includes(q) ||
+      (c.subCategories || []).join(",").toLowerCase().includes(q)
+    );
+    body.innerHTML = list.map(c => `<tr>
+      <td>${c.order || "-"}</td>
+      <td><strong>${c.name}</strong></td>
+      <td>${(c.subCategories || []).join(", ") || "-"}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="deleteExamCategoryEntry('${c.docId}','${(c.name || '').replace(/'/g, "\'")}')">Delete</button></td>
+    </tr>`).join("") || `<tr><td colspan="4" style="color:#64748b;">No categories found.</td></tr>`;
+  };
+
+  window.deleteExamCategoryEntry = async function (docId, catName) {
+    if (!confirm(`Delete "${catName || docId}" category?`)) return;
+    await db.collection("exam_categories").doc(docId).delete().catch(() => {});
+    const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+    const key = adminApi()?.getAdminKey() || localStorage.getItem("tg_admin_key_override") || "";
+    await fetch(base + "/api/content/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+      body: JSON.stringify({ post_id: docId })
+    }).catch(() => {});
+    await loadCategoriesData();
+  };
+
+  // -------------------------------------------------------------------------
+  // FIX 2: OVERALL QUALIFYING CUTOFF INPUT IN TAB 3 (FOR ALL MOCK / MINI / FULL TESTS)
+  // -------------------------------------------------------------------------
+  function injectOverallCutoffFieldInTab3() {
+    const tabTests = document.getElementById("tab-tests");
+    if (!tabTests || document.getElementById("tOverallCutoff")) return;
+    const negInput = document.getElementById("tNeg");
+    const targetRow = negInput ? negInput.closest(".form-row") : null;
+    if (!targetRow) return;
+
+    const div = document.createElement("div");
+    div.innerHTML = `<label>Qualifying Cutoff Marks (Optional)</label><input type="number" step="0.5" id="tOverallCutoff" placeholder="e.g. 9.5 (Leave blank for 40%)" min="0" />`;
+    targetRow.appendChild(div);
+  }
+  setTimeout(injectOverallCutoffFieldInTab3, 500);
+
+  // Update createTestFromExcel to store overallCutoff in Cloudflare D1 metadata
+  const prevCreateTest = window.createTestFromExcel;
+  window.createTestFromExcel = async function () {
+    const overallCutoffRaw = document.getElementById("tOverallCutoff")?.value.trim() || "";
+    const overallCutoff = overallCutoffRaw !== "" ? Number(overallCutoffRaw) : null;
+
+    // Temporarily wrap saveMockTest so overallCutoff is included in both title_hi JSON and body payload
+    const apiObj = adminApi();
+    if (apiObj && typeof apiObj.saveMockTest === "function") {
+      const origSaveMockTest = apiObj.saveMockTest;
+      apiObj.saveMockTest = async function (payload) {
+        payload.overall_cutoff = overallCutoff;
+        try {
+          const parsedMeta = JSON.parse(payload.title_hi || "{}");
+          parsedMeta.overallCutoff = overallCutoff;
+          payload.title_hi = JSON.stringify(parsedMeta);
+        } catch {}
+        try {
+          return await origSaveMockTest.call(this, payload);
+        } finally {
+          apiObj.saveMockTest = origSaveMockTest;
+        }
+      };
+    }
+    return prevCreateTest.apply(this, arguments);
+  };
+})();
