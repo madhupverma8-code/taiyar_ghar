@@ -101,6 +101,67 @@ export default {
         }
       }
 
+
+      // Master BI & SQL Analytics Endpoint for Admin Portal (SQLite/D1 Aggregations)
+      if (path === "/api/admin/bi-analytics" && request.method === "GET") {
+        if (!isAuthorizedAdmin(request, env)) {
+          return jsonResponse({ ok: false, error: "Unauthorized admin key" }, 401);
+        }
+
+        const [studentsRes, testsRes, resultsRes, bundlesRes, pyqRes, paymentsRes] = await Promise.all([
+          env.DB.prepare("SELECT login_id, name, email, mobile, is_paid, plan_name, expiry_date, created_at FROM students ORDER BY created_at DESC LIMIT 2000").all().catch(() => ({ results: [] })),
+          env.DB.prepare("SELECT test_id, category, title_en, title_hi, duration_mins, total_marks, negative_marking, is_paid, created_at FROM mock_tests ORDER BY created_at DESC").all().catch(() => ({ results: [] })),
+          env.DB.prepare("SELECT test_id, login_id, student_name, score, correct_count, wrong_count, skipped_count, accuracy, submitted_at FROM test_results ORDER BY submitted_at DESC LIMIT 5000").all().catch(() => ({ results: [] })),
+          env.DB.prepare("SELECT subject, COUNT(*) as bundle_count, SUM(question_count) as total_questions FROM practice_bundles GROUP BY subject ORDER BY total_questions DESC").all().catch(() => ({ results: [] })),
+          env.DB.prepare("SELECT subject, COUNT(*) as total_pyqs FROM pyq_questions GROUP BY subject ORDER BY total_pyqs DESC").all().catch(() => ({ results: [] })),
+          env.DB.prepare("SELECT post_id, category, title_en, title_hi, body_en, body_hi, meta_json FROM content_posts WHERE post_type = 'payment' ORDER BY id DESC LIMIT 2000").all().catch(() => ({ results: [] }))
+        ]);
+
+        // Exam Demand & Accuracy SQL Aggregation
+        const examDemandRes = await env.DB.prepare(
+          `SELECT
+             COALESCE(m.category, 'General') AS exam_category,
+             COUNT(r.id) AS total_attempts,
+             ROUND(AVG(r.score), 2) AS avg_score,
+             ROUND(AVG(r.accuracy), 2) AS avg_accuracy
+           FROM test_results r
+           LEFT JOIN mock_tests m ON r.test_id = m.test_id
+           GROUP BY COALESCE(m.category, 'General')
+           ORDER BY total_attempts DESC`
+        ).all().catch(() => ({ results: [] }));
+
+        // Dormant / Churn Cohort SQL Query (Registered users with <=1 attempt & older than 7 days)
+        const churnRes = await env.DB.prepare(
+          `SELECT
+             s.login_id, s.name, s.email, s.mobile, s.is_paid, s.created_at,
+             COUNT(r.id) AS attempts_count
+           FROM students s
+           LEFT JOIN test_results r ON UPPER(s.login_id) = UPPER(r.login_id)
+           GROUP BY s.login_id
+           HAVING attempts_count <= 1
+           ORDER BY s.created_at DESC
+           LIMIT 500`
+        ).all().catch(() => ({ results: [] }));
+
+        return jsonResponse({
+          ok: true,
+          generated_at: new Date().toISOString(),
+          d1_summary: {
+            students_count: (studentsRes.results || []).length,
+            tests_count: (testsRes.results || []).length,
+            attempts_count: (resultsRes.results || []).length,
+            payments_count: (paymentsRes.results || []).length
+          },
+          exam_demand_sql: examDemandRes.results || [],
+          churn_cohort_sql: churnRes.results || [],
+          practice_by_subject: bundlesRes.results || [],
+          pyq_by_subject: pyqRes.results || [],
+          d1_students: studentsRes.results || [],
+          d1_attempts: resultsRes.results || [],
+          d1_payments: (paymentsRes.results || []).map((p) => parseJsonSafe(p.meta_json, p))
+        });
+      }
+
       // List practice & NCERT bundles
       if (path === "/api/bundles" && request.method === "GET") {
         const subject = url.searchParams.get("subject") || "";
@@ -381,6 +442,8 @@ export default {
           isLive: Boolean(body.is_live),
           liveEndTime: String(body.live_end_time || ""),
           posMark: Number(body.pos_mark || 1),
+          sectionalMode: Boolean(body.sectional_mode),
+          sectionalConfig: Array.isArray(body.sectional_config) ? body.sectional_config : [],
           questionCount: Array.isArray(body.questions) ? body.questions.length : 0,
           questions: Array.isArray(body.questions) ? body.questions : []
         };

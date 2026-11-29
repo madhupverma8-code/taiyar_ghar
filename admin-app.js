@@ -2357,3 +2357,634 @@ window.exportAllDataExcel = async function (type) {
     }
   };
 })();
+
+
+// =========================================================================
+// UPGRADE V34: COUPON EDIT/DELETE, SECTIONAL TEST CONFIG & MASTER BI + SQL BUILDER
+// =========================================================================
+(function initAdvancedBiAndSectionalAdmin() {
+  const adminApi = () => window.TG_ADMIN_API;
+
+  // 1. Enhance Tab 12 Coupon Table with Edit + Delete support
+  window.editPromoCouponRow = function (idx) {
+    const table = document.getElementById("promoCouponsTableBody");
+    if (!table) return;
+    const row = table.children[idx];
+    if (!row) return;
+    const cells = row.querySelectorAll("td");
+    if (cells.length < 4) return;
+    const code = cells[0].innerText.trim();
+    const disc = Number(cells[1].innerText.replace(/[^0-9.]/g, "")) || 0;
+    const days = Number(cells[2].innerText.replace(/[^0-9.]/g, "")) || 0;
+    const minP = Number(cells[3].innerText.replace(/[^0-9.]/g, "")) || 0;
+
+    if (document.getElementById("newCpnCode")) document.getElementById("newCpnCode").value = code;
+    if (document.getElementById("newCpnDisc")) document.getElementById("newCpnDisc").value = disc;
+    if (document.getElementById("newCpnDays")) document.getElementById("newCpnDays").value = days;
+    if (document.getElementById("newCpnMinPrice")) document.getElementById("newCpnMinPrice").value = minP;
+    if (typeof window.removePromoCouponRow === "function") {
+      window.removePromoCouponRow(idx);
+    }
+    document.getElementById("newCpnCode")?.focus();
+  };
+
+  const origAddCoupon = window.addPromoCouponRow;
+  if (typeof origAddCoupon === "function") {
+    window.addPromoCouponRow = function () {
+      origAddCoupon.apply(this, arguments);
+      injectEditButtonsIntoCouponTable();
+    };
+  }
+
+  function injectEditButtonsIntoCouponTable() {
+    const tbody = document.getElementById("promoCouponsTableBody");
+    if (!tbody) return;
+    Array.from(tbody.querySelectorAll("tr")).forEach((tr, idx) => {
+      const actionTd = tr.querySelector("td:last-child");
+      if (!actionTd || actionTd.querySelector(".btn-edit-cpn")) return;
+      if (!actionTd.querySelector("button")) return;
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-outline btn-sm btn-edit-cpn";
+      editBtn.style.marginRight = "6px";
+      editBtn.innerText = "Edit";
+      editBtn.onclick = () => window.editPromoCouponRow(idx);
+      actionTd.insertBefore(editBtn, actionTd.firstChild);
+    });
+  }
+
+  const origLoadPricing = window.loadPricingSettings;
+  if (typeof origLoadPricing === "function") {
+    window.loadPricingSettings = async function () {
+      await origLoadPricing.apply(this, arguments);
+      injectEditButtonsIntoCouponTable();
+    };
+  }
+
+  // 2. Inject Sectional Timer & Cutoff Builder inside Tab 3 (Mock & Live Tests)
+  function injectSectionalConfigIntoTestTab() {
+    const tabTests = document.getElementById("tab-tests");
+    if (!tabTests || document.getElementById("tgSectionalConfigBox")) return;
+    const uploadMsg = document.getElementById("tUploadMsg");
+    const anchorParent = uploadMsg ? uploadMsg.parentElement : tabTests.querySelector(".panel-card");
+    if (!anchorParent) return;
+
+    const box = document.createElement("div");
+    box.id = "tgSectionalConfigBox";
+    box.style = "margin:14px 0; padding:14px; background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:10px;";
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <label style="display:flex; align-items:center; gap:8px; font-weight:700; color:#1e1b4b; cursor:pointer; margin:0;">
+          <input type="checkbox" id="tSectionalModeChk" onchange="toggleSectionalBuilderRows()" style="width:16px; height:16px;" />
+          Enable Strict Sectional Timer &amp; Sectional Cutoff (SSC / Banking / UPSI Pattern)
+        </label>
+        <span style="font-size:12px; color:#4f46e5; font-weight:600;">Excel me <code>Section</code> aur <code>Difficulty</code> (Easy/Medium/Hard) columns bhi support hain</span>
+      </div>
+      <div id="tSectionalRowsWrap" class="hidden" style="margin-top:12px;">
+        <p style="font-size:12.5px; color:#475569; margin-bottom:8px;">
+          Har section ka naam (Excel ke <strong>Section</strong> column se match hona chahiye), uska locked time (minutes), aur qualifying cutoff marks set karein:
+        </p>
+        <div id="tSectionalRowsList"></div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="addTestSectionalRow()" style="margin-top:6px;">+ Add Section</button>
+      </div>
+    `;
+    anchorParent.parentNode.insertBefore(box, anchorParent);
+  }
+
+  window.toggleSectionalBuilderRows = function () {
+    const chk = document.getElementById("tSectionalModeChk");
+    const wrap = document.getElementById("tSectionalRowsWrap");
+    if (!chk || !wrap) return;
+    wrap.classList.toggle("hidden", !chk.checked);
+    if (chk.checked && document.getElementById("tSectionalRowsList")?.children.length === 0) {
+      addTestSectionalRow("General Hindi", 15, 14);
+      addTestSectionalRow("Reasoning", 15, 14);
+      addTestSectionalRow("Numerical Ability", 15, 14);
+      addTestSectionalRow("General Knowledge", 15, 14);
+    }
+  };
+
+  window.addTestSectionalRow = function (name = "", mins = 15, cutoff = 10) {
+    const list = document.getElementById("tSectionalRowsList");
+    if (!list) return;
+    const row = document.createElement("div");
+    row.className = "form-row tg-sec-cfg-row";
+    row.style = "margin-bottom:6px; align-items:end;";
+    row.innerHTML = `
+      <div><label>Section Name *</label><input type="text" class="sec-name" value="${name}" placeholder="e.g. English / Reasoning" /></div>
+      <div><label>Time (Minutes) *</label><input type="number" class="sec-mins" value="${mins}" min="1" /></div>
+      <div><label>Section Cutoff Marks</label><input type="number" step="0.5" class="sec-cutoff" value="${cutoff}" min="0" /></div>
+      <div><button type="button" class="btn btn-danger btn-sm" onclick="this.closest('.tg-sec-cfg-row').remove()">Remove</button></div>
+    `;
+    list.appendChild(row);
+  };
+
+  // Override downloadSampleTestTemplate to include Section & Difficulty columns
+  window.downloadSampleTestTemplate = function () {
+    const ws = XLSX.utils.json_to_sheet([
+      {
+        Section: "General Knowledge",
+        Difficulty: "Easy",
+        Question: "What is the capital of India?",
+        QuestionHi: "भारत की राजधानी क्या है?",
+        OptionA: "Mumbai", OptionB: "New Delhi", OptionC: "Kolkata", OptionD: "Chennai",
+        OptionAHi: "मुंबई", OptionBHi: "नई दिल्ली", OptionCHi: "कोलकाता", OptionDHi: "चेन्नई",
+        CorrectOption: "B",
+        Explanation: "New Delhi is the capital of India.",
+        ExplanationHi: "नई दिल्ली भारत की राजधानी है।"
+      },
+      {
+        Section: "Reasoning",
+        Difficulty: "Medium",
+        Question: "Find the next number in series: 2, 6, 12, 20, ?",
+        QuestionHi: "श्रृंखला में अगली संख्या ज्ञात करें: 2, 6, 12, 20, ?",
+        OptionA: "28", OptionB: "30", OptionC: "32", OptionD: "26",
+        OptionAHi: "28", OptionBHi: "30", OptionCHi: "32", OptionDHi: "26",
+        CorrectOption: "B",
+        Explanation: "Differences are +4, +6, +8, +10 => 20 + 10 = 30.",
+        ExplanationHi: "अंतर क्रमशः +4, +6, +8, +10 है => 20 + 10 = 30।"
+      }
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "MockTestQuestions");
+    XLSX.writeFile(wb, "TaiyariGhar_Sectional_MockTest_Template.xlsx");
+  };
+
+  // Override createTestFromExcel so Section, Difficulty & Strict Sectional Config are saved
+  window.createTestFromExcel = async function () {
+    const title = document.getElementById("tTitle").value.trim();
+    const cat = document.getElementById("tCat").value.trim();
+    const subCat = document.getElementById("tSubCat").value.trim() || cat;
+    const isLive = document.getElementById("tType").value === "live";
+    const isFree = document.getElementById("tFree").value === "true";
+    let duration = Number(document.getElementById("tDuration").value) || 60;
+    const posMark = Number(document.getElementById("tPos").value) || 1;
+    const negMark = Number(document.getElementById("tNeg").value) || 0;
+    const liveEndTime = document.getElementById("tLiveEnd").value || "";
+    const fileInput = document.getElementById("tFile");
+    const msg = document.getElementById("tUploadMsg");
+
+    const sectionalMode = Boolean(document.getElementById("tSectionalModeChk")?.checked);
+    const sectionalConfig = [];
+    if (sectionalMode) {
+      document.querySelectorAll(".tg-sec-cfg-row").forEach((r) => {
+        const sName = r.querySelector(".sec-name")?.value.trim();
+        const sMins = Number(r.querySelector(".sec-mins")?.value) || 15;
+        const sCut = Number(r.querySelector(".sec-cutoff")?.value) || 0;
+        if (sName) sectionalConfig.push({ name: sName, minutes: sMins, cutoff: sCut });
+      });
+      if (!sectionalConfig.length) {
+        alert("Sectional Mode ON hai — kam se kam 1 section ka naam aur time daalein.");
+        return;
+      }
+      duration = sectionalConfig.reduce((acc, s) => acc + s.minutes, 0);
+      document.getElementById("tDuration").value = duration;
+    }
+
+    if (!title || !cat || !fileInput.files.length) {
+      alert("Title, Category, and Excel file are required.");
+      return;
+    }
+    if (!adminApi()) {
+      alert("TG_ADMIN_API not loaded.");
+      return;
+    }
+
+    msg.style.color = "#1d4ed8";
+    msg.innerText = "Uploading Mock/Live Test to Cloudflare D1...";
+
+    try {
+      const data = await fileInput.files[0].arrayBuffer();
+      const wb = XLSX.read(data);
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      const questions = rows.map((r, i) => ({
+        qId: "Q" + (i + 1),
+        section: String(r.Section || r.Subject || (sectionalConfig[0]?.name || "General")).trim(),
+        subject: String(r.Section || r.Subject || (sectionalConfig[0]?.name || "General")).trim(),
+        difficulty: String(r.Difficulty || r.Level || "Medium").trim(),
+        question: r.Question || r.QuestionHi || "",
+        questionHi: r.QuestionHi || r.Question || "",
+        options: [r.OptionA || "", r.OptionB || "", r.OptionC || "", r.OptionD || ""],
+        optionsHi: [r.OptionAHi || r.OptionA || "", r.OptionBHi || r.OptionB || "", r.OptionCHi || r.OptionC || "", r.OptionDHi || r.OptionD || ""],
+        correctAnswer: ({ A: 0, B: 1, C: 2, D: 3 }[String(r.CorrectOption || "A").trim().toUpperCase()]) ?? 0,
+        explanation: r.Explanation || "",
+        explanationHi: r.ExplanationHi || r.Explanation || ""
+      }));
+
+      const testId = "test_" + Date.now();
+      const totalMarks = Number((questions.length * posMark).toFixed(2));
+      const metaHeader = JSON.stringify({
+        subCat,
+        isLive,
+        liveEndTime,
+        posMark,
+        sectionalMode,
+        sectionalConfig,
+        qCount: questions.length
+      });
+
+      const resp = await adminApi().saveMockTest({
+        test_id: testId,
+        category: cat,
+        title_en: title,
+        title_hi: metaHeader,
+        duration_mins: duration,
+        total_marks: totalMarks,
+        negative_marking: negMark,
+        is_paid: isFree ? 0 : 1,
+        sub_cat: subCat,
+        is_live: isLive,
+        live_end_time: liveEndTime,
+        pos_mark: posMark,
+        sectional_mode: sectionalMode,
+        sectional_config: sectionalConfig,
+        questions
+      });
+
+      if (!resp || !resp.ok) {
+        throw new Error((resp && resp.error) || "Cloudflare D1 save failed");
+      }
+
+      msg.style.color = "#166534";
+      msg.innerText = `✅ Cloudflare D1 में Test Published (${questions.length} Qs${sectionalMode ? ", Strict Sectional Mode ON" : ""})!`;
+      fileInput.value = "";
+      await loadTestsData();
+    } catch (err) {
+      msg.style.color = "#dc2626";
+      msg.innerText = "Error: " + (err.message || err);
+    }
+  };
+
+  // 3. Inject New Sidebar Tab: "13. Master BI & SQL Analytics"
+  function injectMasterBiTab() {
+    const sidebar = document.querySelector(".sidebar") || document.getElementById("nav-settings")?.parentElement;
+    const mainArea = document.getElementById("tab-settings")?.parentElement;
+    if (!sidebar || !mainArea || document.getElementById("nav-masterbi")) return;
+
+    const navBtn = document.createElement("div");
+    navBtn.id = "nav-masterbi";
+    navBtn.className = "nav-item";
+    navBtn.innerText = "13. Master BI & SQL Export";
+    navBtn.onclick = () => window.switchAdminTab("masterbi");
+    sidebar.appendChild(navBtn);
+
+    TAB_TITLES.masterbi = "13. Master BI, SQL Analytics & 1-Click Data Export";
+
+    const tabDiv = document.createElement("div");
+    tabDiv.id = "tab-masterbi";
+    tabDiv.className = "hidden";
+    tabDiv.innerHTML = `
+      <div class="panel-card" style="border-top:4px solid #4f46e5;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-bottom:12px; border-bottom:1px solid #e2e8f0; margin-bottom:14px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <img src="logo.png" alt="TaiyariGhar" style="height:32px; border-radius:6px;" onerror="this.style.display='none'" />
+            <div>
+              <h3 style="margin:0; color:#1e1b4b;">TaiyariGhar — Master BI &amp; SQL Analytics Builder</h3>
+              <div style="font-size:12px; color:#4f46e5; font-weight:600;">www.taiyarighar.in • Hybrid SQL (Cloudflare D1) + Firestore Live Intelligence</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="exportMasterCsvPack('users')">⬇️ users_data.csv</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="exportMasterCsvPack('attempts')">⬇️ test_attempts.csv</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="exportMasterCsvPack('payments')">⬇️ payments_data.csv</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="exportMasterCsvPack('all_excel')">📊 Download Full Master Workbook (.xlsx)</button>
+          </div>
+        </div>
+
+        <h4 style="margin:0 0 8px; color:#0f172a;">Step 1: Select Analytics Views to Build Your Custom Dashboard</h4>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; background:#f8fafc; padding:14px; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:14px;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" class="bi-metric-chk" value="funnel" checked /> Conversion Funnel &amp; Coupon Revenue (SQL CASE)
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" class="bi-metric-chk" value="demand" checked /> Exam Demand &amp; Score Heatmap (SQL GROUP BY)
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" class="bi-metric-chk" value="quality" checked /> Question Quality &amp; Drop-off Alert (&gt;80% Wrong / &gt;150s)
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" class="bi-metric-chk" value="churn" checked /> User Retention &amp; Dormant Churn Cohort (7+ Days)
+          </label>
+        </div>
+
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px;">
+          <div>
+            <label style="font-size:12px; font-weight:600;">Date Range Filter</label>
+            <select id="biDateRangeFilter">
+              <option value="all">All Time</option>
+              <option value="30">Last 30 Days</option>
+              <option value="7">Last 7 Days</option>
+            </select>
+          </div>
+          <div style="padding-top:16px;">
+            <button type="button" class="btn btn-primary" onclick="generateAdminMasterBiDashboard()">🚀 Create Dashboard</button>
+          </div>
+          <span id="biBuilderStatus" style="padding-top:16px; font-weight:600; color:#4f46e5;"></span>
+        </div>
+
+        <div id="adminBiRenderedWorkspace"></div>
+
+        <div style="margin-top:18px; padding-top:10px; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; font-size:11.5px; color:#64748b;">
+          <span>TaiyariGhar Analytics Engine • Power BI &amp; Excel Ready</span>
+          <span>www.taiyarighar.in</span>
+        </div>
+      </div>
+    `;
+    mainArea.appendChild(tabDiv);
+  }
+
+  let cachedMasterDataset = null;
+
+  async function collectUnifiedMasterDataset() {
+    const [stSnap, resSnap, paySnap, tSnap] = await Promise.all([
+      safeGet("students"),
+      safeGet("results"),
+      safeGet("payments"),
+      safeGet("tests")
+    ]);
+
+    const students = stSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const results = resSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const payments = paySnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const tests = tSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+    let d1Bi = { exam_demand_sql: [], churn_cohort_sql: [], d1_attempts: [], d1_payments: [] };
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const key = adminApi()?.getAdminKey() || "";
+      if (key) {
+        const resp = await fetch(base + "/api/admin/bi-analytics", { headers: { "X-Admin-Key": key } });
+        const json = await resp.json();
+        if (json && json.ok) d1Bi = json;
+      }
+    } catch (e) {}
+
+    cachedMasterDataset = { students, results, payments, tests, d1Bi };
+    return cachedMasterDataset;
+  }
+
+  window.generateAdminMasterBiDashboard = async function () {
+    const status = document.getElementById("biBuilderStatus");
+    const out = document.getElementById("adminBiRenderedWorkspace");
+    if (!out) return;
+
+    const selected = Array.from(document.querySelectorAll(".bi-metric-chk:checked")).map(c => c.value);
+    if (!selected.length) {
+      alert("Kam se kam 1 analytics module select karein.");
+      return;
+    }
+
+    const daysFilter = document.getElementById("biDateRangeFilter")?.value || "all";
+    const cutoffMs = daysFilter === "all" ? 0 : (Date.now() - Number(daysFilter) * 86400000);
+
+    if (status) status.innerText = "Running SQL & Firestore aggregations...";
+    const ds = await collectUnifiedMasterDataset();
+
+    const filterByDate = (iso) => {
+      if (!cutoffMs || !iso) return true;
+      const ms = new Date(iso).getTime();
+      return isNaN(ms) ? true : ms >= cutoffMs;
+    };
+
+    const students = ds.students.filter(s => filterByDate(s.createdAt));
+    const results = ds.results.filter(r => filterByDate(r.timestamp));
+    const payments = ds.payments.filter(p => filterByDate(p.timestamp || p.createdAt));
+
+    const totalSignups = students.length;
+    const activeTesters = new Set(results.map(r => String(r.loginId || "").toUpperCase()).filter(Boolean)).size;
+    const paidUsers = students.filter(s => s.isPaid).length;
+    const totalRevenue = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    let html = `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:18px;">
+        <div style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:10px; padding:14px;">
+          <div style="font-size:11px; font-weight:700; color:#4338ca;">TOTAL SIGNUPS</div>
+          <div style="font-size:22px; font-weight:800; color:#1e1b4b;">${totalSignups}</div>
+        </div>
+        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:14px;">
+          <div style="font-size:11px; font-weight:700; color:#047857;">ACTIVE TEST TAKERS</div>
+          <div style="font-size:22px; font-weight:800; color:#064e3b;">${activeTesters}</div>
+        </div>
+        <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:14px;">
+          <div style="font-size:11px; font-weight:700; color:#b45309;">PRO PASS USERS</div>
+          <div style="font-size:22px; font-weight:800; color:#78350f;">${paidUsers}</div>
+        </div>
+        <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:14px;">
+          <div style="font-size:11px; font-weight:700; color:#0369a1;">GROSS REVENUE</div>
+          <div style="font-size:22px; font-weight:800; color:#0c4a6e;">₹${totalRevenue.toLocaleString("en-IN")}</div>
+        </div>
+      </div>
+    `;
+
+    // A. Conversion Funnel & Coupon Revenue Attribution
+    if (selected.includes("funnel")) {
+      const testRate = totalSignups > 0 ? ((activeTesters / totalSignups) * 100).toFixed(1) : "0.0";
+      const paidRate = totalSignups > 0 ? ((paidUsers / totalSignups) * 100).toFixed(1) : "0.0";
+      const cpnStats = {};
+      payments.forEach(p => {
+        const code = String(p.couponCode || p.coupon || "DIRECT_NO_COUPON").trim().toUpperCase() || "DIRECT_NO_COUPON";
+        if (!cpnStats[code]) cpnStats[code] = { uses: 0, rev: 0 };
+        cpnStats[code].uses++;
+        cpnStats[code].rev += Number(p.amount || 0);
+      });
+      const cpnRows = Object.entries(cpnStats).sort((a, b) => b[1].rev - a[1].rev);
+
+      html += `
+        <div style="border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:16px; background:#ffffff;">
+          <h4 style="margin:0 0 10px; color:#1e1b4b;">1. Conversion Funnel &amp; Coupon Revenue Attribution (SQL CASE WHEN Logic)</h4>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:12px;">
+            <div style="padding:10px; background:#f8fafc; border-radius:8px; border-left:4px solid #4f46e5;">Stage 1: Signups → <strong>${totalSignups} (100%)</strong></div>
+            <div style="padding:10px; background:#f8fafc; border-radius:8px; border-left:4px solid #0ea5e9;">Stage 2: Attempted Test → <strong>${activeTesters} (${testRate}%)</strong></div>
+            <div style="padding:10px; background:#f8fafc; border-radius:8px; border-left:4px solid #10b981;">Stage 3: Paid Pro Pass → <strong>${paidUsers} (${paidRate}%)</strong></div>
+          </div>
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead><tr style="background:#f1f5f9; text-align:left;"><th style="padding:8px;">Coupon / Attribution</th><th style="padding:8px;">Conversions</th><th style="padding:8px;">Revenue Generated</th></tr></thead>
+            <tbody>
+              ${cpnRows.map(([code, st]) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;"><strong>${code}</strong></td><td style="padding:8px;">${st.uses}</td><td style="padding:8px; color:#059669; font-weight:700;">₹${st.rev.toLocaleString("en-IN")}</td></tr>`).join("") || `<tr><td colspan="3" style="padding:8px; color:#64748b;">No payment conversions in selected window.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    // B. Exam Demand & Score Heatmap
+    if (selected.includes("demand")) {
+      const testCatMap = {};
+      ds.tests.forEach(t => { testCatMap[t.testId || t.id] = t.mainCat || "General"; });
+      const demandMap = {};
+      results.forEach(r => {
+        const cat = testCatMap[r.testId] || "Mock / Live Exam";
+        if (!demandMap[cat]) demandMap[cat] = { attempts: 0, pctSum: 0 };
+        demandMap[cat].attempts++;
+        demandMap[cat].pctSum += Number(r.percent || 0);
+      });
+      (ds.d1Bi.exam_demand_sql || []).forEach(row => {
+        const cat = row.exam_category || "D1 Exam";
+        if (!demandMap[cat]) demandMap[cat] = { attempts: 0, pctSum: 0 };
+        demandMap[cat].attempts += Number(row.total_attempts || 0);
+        demandMap[cat].pctSum += Number(row.avg_accuracy || 0) * Number(row.total_attempts || 0);
+      });
+      const demandRows = Object.entries(demandMap).sort((a, b) => b[1].attempts - a[1].attempts);
+
+      html += `
+        <div style="border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:16px; background:#ffffff;">
+          <h4 style="margin:0 0 10px; color:#1e1b4b;">2. Exam Category Demand &amp; Accuracy Heatmap (SQL GROUP BY)</h4>
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead><tr style="background:#f1f5f9; text-align:left;"><th style="padding:8px;">Exam Category</th><th style="padding:8px;">Total Attempts</th><th style="padding:8px;">Avg Score / Accuracy %</th></tr></thead>
+            <tbody>
+              ${demandRows.map(([cat, st]) => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;"><strong>${cat}</strong></td><td style="padding:8px;">${st.attempts}</td><td style="padding:8px;">${st.attempts ? (st.pctSum / st.attempts).toFixed(1) : "0.0"}%</td></tr>`).join("") || `<tr><td colspan="3" style="padding:8px; color:#64748b;">No test attempts recorded yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    // C. Question Quality & Drop-off Analysis (GROUP BY + HAVING >80% Wrong or >150s)
+    if (selected.includes("quality")) {
+      const qStats = {};
+      results.forEach(r => {
+        const qs = Array.isArray(r.testQuestionsState) ? r.testQuestionsState : [];
+        const ans = r.userAnswers || {};
+        const tMap = r.questionTimeMap || {};
+        qs.forEach((q, idx) => {
+          const key = q.uniqueId || `${r.testId}_Q${idx + 1}`;
+          if (!qStats[key]) qStats[key] = { testName: r.testName || r.testId, text: q.qE || q.qH || key, attempts: 0, wrong: 0, secSum: 0 };
+          if (ans[idx] !== undefined) {
+            qStats[key].attempts++;
+            if (ans[idx] !== q.ans) qStats[key].wrong++;
+            qStats[key].secSum += Number(tMap[idx] || 0);
+          }
+        });
+      });
+
+      const flaggedQs = Object.entries(qStats)
+        .map(([qid, st]) => ({
+          qid,
+          testName: st.testName,
+          text: st.text,
+          attempts: st.attempts,
+          wrongPct: st.attempts > 0 ? Math.round((st.wrong / st.attempts) * 100) : 0,
+          avgSec: st.attempts > 0 ? Math.round(st.secSum / st.attempts) : 0
+        }))
+        .filter(x => x.attempts >= 1 && (x.wrongPct >= 80 || x.avgSec > 150))
+        .sort((a, b) => b.wrongPct - a.wrongPct)
+        .slice(0, 20);
+
+      html += `
+        <div style="border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:16px; background:#ffffff;">
+          <h4 style="margin:0 0 10px; color:#991b1b;">3. Question Quality &amp; Drop-off Alert (SQL GROUP BY + HAVING Wrong ≥80% or Avg Time &gt;150s)</h4>
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead><tr style="background:#fef2f2; text-align:left;"><th style="padding:8px;">Q-ID / Test</th><th style="padding:8px;">Question</th><th style="padding:8px;">Wrong %</th><th style="padding:8px;">Avg Time</th></tr></thead>
+            <tbody>
+              ${flaggedQs.map(q => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;"><strong>${q.qid}</strong><br><small>${q.testName}</small></td><td style="padding:8px;">${String(q.text).slice(0, 90)}</td><td style="padding:8px; color:#dc2626; font-weight:700;">${q.wrongPct}%</td><td style="padding:8px;">${q.avgSec}s</td></tr>`).join("") || `<tr><td colspan="4" style="padding:8px; color:#059669;">No abnormal error or &gt;150s bottleneck questions detected!</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    // D. User Retention & Dormant Churn Cohort (7+ days inactive after signup/1st test)
+    if (selected.includes("churn")) {
+      const attemptCountByUser = {};
+      results.forEach(r => {
+        const lid = String(r.loginId || "").toUpperCase();
+        if (lid) attemptCountByUser[lid] = (attemptCountByUser[lid] || 0) + 1;
+      });
+      const sevenDaysAgo = Date.now() - 7 * 86400000;
+      const churnUsers = ds.students.filter(s => {
+        const lid = String(s.loginId || "").toUpperCase();
+        const att = attemptCountByUser[lid] || 0;
+        const lastMs = new Date(s.lastLoginAt || s.createdAt || 0).getTime();
+        return !s.isPaid && att <= 1 && lastMs > 0 && lastMs < sevenDaysAgo;
+      }).slice(0, 25);
+
+      html += `
+        <div style="border:1px solid #e2e8f0; border-radius:10px; padding:16px; background:#ffffff;">
+          <h4 style="margin:0 0 10px; color:#1e1b4b;">4. User Retention &amp; Dormant Churn Cohort (Free Users Inactive 7+ Days)</h4>
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead><tr style="background:#f1f5f9; text-align:left;"><th style="padding:8px;">Student ID</th><th style="padding:8px;">Name</th><th style="padding:8px;">Email / Mobile</th><th style="padding:8px;">Tests Taken</th></tr></thead>
+            <tbody>
+              ${churnUsers.map(u => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:8px;"><strong>${u.loginId || u.id}</strong></td><td style="padding:8px;">${u.name || "-"}</td><td style="padding:8px;">${u.email || "-"} / ${u.mobile || "-"}</td><td style="padding:8px;">${attemptCountByUser[String(u.loginId || "").toUpperCase()] || 0}</td></tr>`).join("") || `<tr><td colspan="4" style="padding:8px; color:#64748b;">No dormant 7+ day churn users found.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    out.innerHTML = html;
+    if (status) status.innerText = "✅ Dashboard Updated!";
+  };
+
+  window.exportMasterCsvPack = async function (packType) {
+    const status = document.getElementById("biBuilderStatus");
+    if (status) status.innerText = "Preparing Master Export file...";
+    const ds = cachedMasterDataset || await collectUnifiedMasterDataset();
+
+    const usersRows = ds.students.map(s => ({
+      StudentID: s.loginId || s.id,
+      Name: s.name || "",
+      Email: s.email || "",
+      Mobile: s.mobile || "",
+      TargetExam: s.targetExam || "",
+      CityState: s.cityState || "",
+      IsPaid: s.isPaid ? "Yes" : "No",
+      PlanName: s.planName || (s.isPaid ? "PRO" : "FREE"),
+      ExpiryDate: s.expiryDate || s.expiry || "",
+      SignupDate: s.createdAt || ""
+    }));
+
+    const attemptRows = ds.results.map(r => ({
+      AttemptID: r.id,
+      StudentID: r.loginId || "",
+      StudentName: r.studentName || "",
+      TestID: r.testId || "",
+      TestName: r.testName || "",
+      Correct: r.correctCount ?? 0,
+      Wrong: r.wrongCount ?? 0,
+      NegativeDeducted: r.negDeducted ?? 0,
+      FinalScore: r.finalScore ?? 0,
+      TotalMarks: r.totalMarks ?? 0,
+      Percentage: r.percent ?? 0,
+      SubmittedAt: r.timestamp || ""
+    }));
+
+    const paymentRows = ds.payments.map(p => ({
+      InvoiceNo: p.invoiceNumber || p.invoiceNo || p.id,
+      PaymentID: p.paymentId || "",
+      StudentID: p.loginId || p.studentId || "",
+      StudentName: p.studentName || "",
+      PlanName: p.planName || p.plan || "",
+      MRP: p.mrp || 0,
+      Discount: p.discount || 0,
+      AmountPaid: p.amount || 0,
+      CouponCode: p.couponCode || p.coupon || "NONE",
+      Date: p.timestamp || p.createdAt || ""
+    }));
+
+    if (packType === "users") {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(usersRows), "users_data");
+      XLSX.writeFile(wb, "users_data.csv");
+    } else if (packType === "attempts") {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(attemptRows), "test_attempts");
+      XLSX.writeFile(wb, "test_attempts.csv");
+    } else if (packType === "payments") {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(paymentRows), "payments_data");
+      XLSX.writeFile(wb, "payments_data.csv");
+    } else {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(usersRows), "users_data");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(attemptRows), "test_attempts");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(paymentRows), "payments_data");
+      XLSX.writeFile(wb, "TaiyariGhar_Master_PowerBI_Workbook.xlsx");
+    }
+    if (status) status.innerText = "✅ Master Export Downloaded!";
+  };
+
+  setTimeout(() => {
+    injectSectionalConfigIntoTestTab();
+    injectMasterBiTab();
+  }, 400);
+})();

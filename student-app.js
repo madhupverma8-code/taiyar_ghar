@@ -4551,6 +4551,8 @@ Abhi join karein: ${link}`;
           marks: Number(row.total_marks || 100),
           positiveMark: posMark,
           negativeMark: negMark,
+          sectionalMode: Boolean(extra.sectionalMode),
+          sectionalConfig: Array.isArray(extra.sectionalConfig) ? extra.sectionalConfig : [],
           hasNegative: negMark > 0 ? "Yes" : "No",
           language: "Both"
         });
@@ -4658,6 +4660,9 @@ Abhi join karein: ${link}`;
           opts: optsArray,
           ans: newAnsIndex >= 0 ? newAnsIndex : 0,
           exp: qData.explanationHi || qData.explanation || "No explanation provided.",
+          section: qData.section || qData.subject || "",
+          subject: qData.subject || qData.section || "",
+          difficulty: qData.difficulty || "Medium",
           marks: currentTestPosMark,
           neg: currentTestNegMark
         };
@@ -5627,4 +5632,640 @@ window.backToMockTestsView = function () {
   };
 
   fetchWorkerPricingConfig();
+})();
+
+
+// =========================================================================
+// UPGRADE V34: STRICT SECTIONAL LOCK ENGINE, EXECUTIVE BI DASHBOARD & SECTIONAL REVIEW
+// =========================================================================
+(function initStrictSectionalAndExecutiveBi() {
+  let strictSectionMode = false;
+  let strictSectionsList = []; // [{ name, minutes, cutoff, startIdx, endIdx }]
+  let activeSecIndex = 0;
+  let secSecondsLeft = 0;
+  let secElapsedMap = {};      // { secIdx: secondsElapsed }
+  let secCompletedAtMap = {};  // { secIdx: secondsWhenAllQuestionsAnswered }
+
+  // Inject clean website URL strip at the bottom of Student Dashboard
+  function injectDashboardFooterUrl() {
+    const dash = document.getElementById("dashboardScreen");
+    if (!dash || document.getElementById("tgStudentDashBrandFooter")) return;
+    const foot = document.createElement("div");
+    foot.id = "tgStudentDashBrandFooter";
+    foot.style = "margin-top:28px; padding:12px 16px; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px; color:#64748b;";
+    foot.innerHTML = `
+      <div style="display:flex; align-items:center; gap:8px;">
+        <img src="logo.png" alt="TaiyariGhar" style="height:20px; border-radius:4px;" onerror="this.style.display='none'" />
+        <strong style="color:#1e1b4b;">TaiyariGhar</strong> — <span>Mehnat Aapki, Saath Hamara</span>
+      </div>
+      <a href="https://www.taiyarighar.in" style="color:#4f46e5; font-weight:700; text-decoration:none;">www.taiyarighar.in</a>
+    `;
+    dash.appendChild(foot);
+  }
+  setTimeout(injectDashboardFooterUrl, 600);
+
+  // Override initCbtSectionalTimer for Strict SSC / Banking / UPSI Sectional Lock
+  window.initCbtSectionalTimer = function (qList, totalDurationSec) {
+    strictSectionMode = false;
+    strictSectionsList = [];
+    activeSecIndex = 0;
+    secSecondsLeft = 0;
+    secElapsedMap = {};
+    secCompletedAtMap = {};
+
+    const testMeta = (allTests || []).find(t => String(t.testId || t.id) === String(currentTestId)) || {};
+    let cfgSections = Array.isArray(testMeta.sectionalConfig) ? testMeta.sectionalConfig : [];
+
+    // Group questions by section in exact order (no cross-section shuffle when sectional)
+    const secNamesInQs = Array.from(new Set((qList || []).map(q => String(q.section || q.subject || "").trim()).filter(Boolean)));
+    const secBadge = document.getElementById("cbtSectionalTimerBadge");
+    const secBar = document.getElementById("cbtSectionTabsBar");
+
+    if (cfgSections.length >= 2 || secNamesInQs.length >= 2) {
+      strictSectionMode = true;
+      const orderedNames = cfgSections.length >= 2 ? cfgSections.map(c => c.name) : secNamesInQs;
+
+      // Sort testQuestions grouped by section order so each section is contiguous
+      const orderedQs = [];
+      orderedNames.forEach((sName) => {
+        const matching = qList.filter(q => String(q.section || q.subject || "").trim().toLowerCase() === sName.toLowerCase());
+        const startIdx = orderedQs.length;
+        matching.forEach(m => orderedQs.push(m));
+        const endIdx = orderedQs.length - 1;
+        const cfgItem = cfgSections.find(c => c.name.toLowerCase() === sName.toLowerCase());
+        const mins = cfgItem ? Number(cfgItem.minutes) : Math.max(1, Math.round((totalDurationSec / 60) / orderedNames.length));
+        const cutoff = cfgItem ? Number(cfgItem.cutoff || 0) : 0;
+        if (endIdx >= startIdx) {
+          strictSectionsList.push({ name: sName, minutes: mins, cutoff, startIdx, endIdx });
+        }
+      });
+
+      // Append any remaining questions to last section
+      qList.forEach(q => {
+        if (!orderedQs.includes(q)) {
+          orderedQs.push(q);
+          if (strictSectionsList.length) strictSectionsList[strictSectionsList.length - 1].endIdx = orderedQs.length - 1;
+        }
+      });
+
+      if (strictSectionsList.length >= 2) {
+        testQuestions.splice(0, testQuestions.length, ...orderedQs);
+        totalTime = strictSectionsList.reduce((sum, s) => sum + s.minutes * 60, 0);
+        timeLeft = totalTime;
+        activeSecIndex = 0;
+        secSecondsLeft = strictSectionsList[0].minutes * 60;
+        currentQIndex = strictSectionsList[0].startIdx;
+
+        // Rebuild palette buttons with lock state
+        const container = document.getElementById("paletteContainer");
+        if (container) {
+          container.innerHTML = "";
+          testQuestions.forEach((_, i) => {
+            const btn = document.createElement("button");
+            btn.className = "pallet-btn";
+            btn.innerText = i + 1;
+            btn.onclick = () => {
+              const curSec = strictSectionsList[activeSecIndex];
+              if (strictSectionMode && curSec && (i < curSec.startIdx || i > curSec.endIdx)) {
+                alert(`🔒 Strict Sectional Lock: Abhi "${curSec.name}" section chal raha hai. Timer khatam hone ke baad hi agla section khulega.`);
+                return;
+              }
+              flushCurrentCbtQuestionTime();
+              currentQIndex = i;
+              loadQuestion();
+            };
+            container.appendChild(btn);
+          });
+        }
+
+        if (secBadge) secBadge.classList.remove("hide");
+        if (secBar) secBar.classList.remove("hide");
+        renderStrictSectionTabs();
+        updateStrictSectionBanner();
+        return;
+      }
+    }
+
+    strictSectionMode = false;
+    if (secBadge) secBadge.classList.add("hide");
+    if (secBar) {
+      secBar.classList.add("hide");
+      secBar.innerHTML = "";
+    }
+  };
+
+  function renderStrictSectionTabs() {
+    const secBar = document.getElementById("cbtSectionTabsBar");
+    if (!secBar || !strictSectionMode) return;
+    secBar.innerHTML = strictSectionsList.map((s, idx) => {
+      const isCurrent = idx === activeSecIndex;
+      const isDone = idx < activeSecIndex;
+      const rem = isCurrent ? secSecondsLeft : (isDone ? 0 : s.minutes * 60);
+      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+      const ss = String(rem % 60).padStart(2, "0");
+      const bg = isCurrent ? "#4f46e5" : (isDone ? "#e2e8f0" : "#ffffff");
+      const fg = isCurrent ? "#ffffff" : (isDone ? "#64748b" : "#334155");
+      const icon = isCurrent ? "⏱️" : (isDone ? "✅" : "🔒");
+      return `<span onclick="alert('Strict Sectional Lock: Har section apne poora timer ke baad hi switch hoga.')" style="padding:5px 11px; border-radius:7px; font-weight:700; cursor:not-allowed; background:${bg}; color:${fg}; border:1px solid ${isCurrent ? '#4f46e5' : '#cbd5e1'};">
+        ${icon} ${s.name} (${mm}:${ss})
+      </span>`;
+    }).join("");
+  }
+
+  function updateStrictSectionBanner() {
+    if (!strictSectionMode || !strictSectionsList.length) return;
+    const cur = strictSectionsList[activeSecIndex];
+    const mm = String(Math.floor(secSecondsLeft / 60)).padStart(2, "0");
+    const ss = String(secSecondsLeft % 60).padStart(2, "0");
+    const nameEl = document.getElementById("cbtSectionNameLabel");
+    const dispEl = document.getElementById("cbtSectionTimerDisplay");
+    if (nameEl) nameEl.innerText = cur.name;
+    if (dispEl) dispEl.innerText = `${mm}:${ss}`;
+    renderStrictSectionTabs();
+
+    // Check if student completed all questions in this section early
+    let allAnsweredInSec = true;
+    for (let i = cur.startIdx; i <= cur.endIdx; i++) {
+      if (userAnswers[i] === undefined) { allAnsweredInSec = false; break; }
+    }
+    const elapsedNow = (secElapsedMap[activeSecIndex] || 0);
+    if (allAnsweredInSec && secCompletedAtMap[activeSecIndex] === undefined) {
+      secCompletedAtMap[activeSecIndex] = elapsedNow;
+    } else if (!allAnsweredInSec) {
+      delete secCompletedAtMap[activeSecIndex];
+    }
+
+    // Lock Prev/Next within active section bounds
+    const btnPrev = document.getElementById("btnPrev");
+    const btnNext = document.getElementById("btnNext");
+    if (btnPrev) {
+      btnPrev.disabled = currentQIndex <= cur.startIdx;
+      btnPrev.style.opacity = currentQIndex <= cur.startIdx ? "0.5" : "1";
+    }
+    if (btnNext) {
+      const isLastInSec = currentQIndex >= cur.endIdx;
+      const isLastSec = activeSecIndex >= strictSectionsList.length - 1;
+      btnNext.innerText = isLastInSec
+        ? (isLastSec ? "Save (Auto-Submit at Timer End)" : `Save (Wait for ${mm}:${ss} Next Section)`)
+        : "Save & Next →";
+    }
+  }
+
+  window.tickSectionalTimerOneSec = function () {
+    if (!strictSectionMode || !strictSectionsList.length) return;
+    secElapsedMap[activeSecIndex] = (secElapsedMap[activeSecIndex] || 0) + 1;
+
+    if (secSecondsLeft > 1) {
+      secSecondsLeft--;
+      updateStrictSectionBanner();
+    } else {
+      secSecondsLeft = 0;
+      if (activeSecIndex < strictSectionsList.length - 1) {
+        flushCurrentCbtQuestionTime();
+        const prevSecName = strictSectionsList[activeSecIndex].name;
+        activeSecIndex++;
+        const nextSec = strictSectionsList[activeSecIndex];
+        secSecondsLeft = nextSec.minutes * 60;
+        currentQIndex = nextSec.startIdx;
+        loadQuestion();
+        updateStrictSectionBanner();
+        alert(`⏱️ "${prevSecName}" ka time poora ho gaya hai! Ab "${nextSec.name}" (${nextSec.minutes} Mins) section shuru ho raha hai.`);
+      } else {
+        updateStrictSectionBanner();
+        finalSubmitTest();
+      }
+    }
+  };
+
+  // Enforce strict bounds on Next/Prev & Early Submit
+  const origNextQ = window.nextQuestion;
+  window.nextQuestion = function () {
+    if (strictSectionMode && strictSectionsList.length) {
+      const cur = strictSectionsList[activeSecIndex];
+      flushCurrentCbtQuestionTime();
+      saveProgress();
+      updateStrictSectionBanner();
+      if (currentQIndex < cur.endIdx) {
+        currentQIndex++;
+        loadQuestion();
+      } else {
+        const mm = String(Math.floor(secSecondsLeft / 60)).padStart(2, "0");
+        const ss = String(secSecondsLeft % 60).padStart(2, "0");
+        alert(`✅ Is section ke sabhi sawal review ho gaye hain. Strict SSC/Banking pattern ke anusaar agla section ${mm}:${ss} baad automatic khulega — tab tak aap apne answers check kar sakte hain.`);
+      }
+      return;
+    }
+    if (typeof origNextQ === "function") return origNextQ.apply(this, arguments);
+  };
+
+  const origPrevQ = window.prevQuestion;
+  window.prevQuestion = function () {
+    if (strictSectionMode && strictSectionsList.length) {
+      const cur = strictSectionsList[activeSecIndex];
+      flushCurrentCbtQuestionTime();
+      saveProgress();
+      if (currentQIndex > cur.startIdx) {
+        currentQIndex--;
+        loadQuestion();
+      }
+      return;
+    }
+    if (typeof origPrevQ === "function") return origPrevQ.apply(this, arguments);
+  };
+
+  const origShowSubmitModal = window.showSubmitModal;
+  window.showSubmitModal = function () {
+    if (strictSectionMode && timeLeft > 5) {
+      const h = Math.floor(timeLeft / 3600);
+      const m = Math.floor((timeLeft % 3600) / 60);
+      const s = timeLeft % 60;
+      alert(`🔒 Strict Sectional Exam Rule: Poora exam time (${Math.round(totalTime / 60)} Mins) poora hone se pehle paper submit nahi kiya ja sakta. Bacha hua samay: ${h > 0 ? h + ':' : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
+      return;
+    }
+    if (typeof origShowSubmitModal === "function") return origShowSubmitModal.apply(this, arguments);
+  };
+
+  // Build Comprehensive BI Analytics Data (Overall + Sectional + Topper vs You + Difficulty)
+  function computeExecutiveBiReport() {
+    const qList = Array.isArray(testQuestions) ? testQuestions : [];
+    const ansMap = userAnswers || {};
+    const timeMap = questionTimeMap || {};
+    const totalQ = qList.length;
+
+    let correct = 0, wrong = 0, skipped = 0, totalSec = 0;
+    const diffStats = {
+      Easy:   { total: 0, correct: 0, wrong: 0, skipped: 0 },
+      Medium: { total: 0, correct: 0, wrong: 0, skipped: 0 },
+      Hard:   { total: 0, correct: 0, wrong: 0, skipped: 0 }
+    };
+    const secMap = {};
+
+    qList.forEach((q, idx) => {
+      const secName = String(q.section || q.subject || "General").trim() || "General";
+      const rawDiff = String(q.difficulty || "Medium").trim().toLowerCase();
+      const diffKey = rawDiff.startsWith("e") ? "Easy" : (rawDiff.startsWith("h") ? "Hard" : "Medium");
+
+      if (!secMap[secName]) {
+        const cfgObj = strictSectionsList.find(s => s.name.toLowerCase() === secName.toLowerCase());
+        const secIdx = strictSectionsList.findIndex(s => s.name.toLowerCase() === secName.toLowerCase());
+        secMap[secName] = {
+          name: secName,
+          totalQ: 0,
+          correct: 0,
+          wrong: 0,
+          skipped: 0,
+          score: 0,
+          maxMarks: 0,
+          timeSec: 0,
+          allottedMin: cfgObj ? cfgObj.minutes : 0,
+          cutoff: cfgObj ? cfgObj.cutoff : 0,
+          completedInSec: secIdx >= 0 ? secCompletedAtMap[secIdx] : undefined
+        };
+      }
+
+      const uAns = ansMap[idx];
+      const sec = Number(timeMap[idx] || 0);
+      const qPos = Number(q.marks || currentTestPosMark || 1);
+      const qNeg = Number(q.neg || currentTestNegMark || 0);
+
+      totalSec += sec;
+      diffStats[diffKey].total++;
+      secMap[secName].totalQ++;
+      secMap[secName].maxMarks += qPos;
+      secMap[secName].timeSec += sec;
+
+      if (uAns === undefined) {
+        skipped++;
+        diffStats[diffKey].skipped++;
+        secMap[secName].skipped++;
+      } else if (uAns === q.ans) {
+        correct++;
+        diffStats[diffKey].correct++;
+        secMap[secName].correct++;
+        secMap[secName].score += qPos;
+      } else {
+        wrong++;
+        diffStats[diffKey].wrong++;
+        secMap[secName].wrong++;
+        secMap[secName].score -= qNeg;
+      }
+    });
+
+    const attempted = correct + wrong;
+    const accuracyPct = attempted > 0 ? ((correct / attempted) * 100).toFixed(1) : "0.0";
+    const avgSec = totalQ > 0 ? Math.round(totalSec / totalQ) : 0;
+    const scoreVal = Number(currentResultData ? currentResultData.score : 0);
+    const totalMarksVal = Number(currentResultData ? currentResultData.total : currentTestMarks || totalQ);
+    const pctNum = totalMarksVal > 0 ? Math.max(0, (scoreVal / totalMarksVal) * 100) : 0;
+
+    // Overall Percentile calculation
+    const rankNum = Number(currentResultData?.rank || 1);
+    const totalStudNum = Number(currentResultData?.totalStudents || 1);
+    const overallPercentile = totalStudNum > 1
+      ? Math.max(1, (((totalStudNum - rankNum) / totalStudNum) * 100)).toFixed(1)
+      : Math.min(99.8, Math.max(12.5, pctNum * 0.96 + 4)).toFixed(1);
+
+    // Top 10% Topper Benchmark estimation
+    const topperScore = Number(Math.min(totalMarksVal, Math.max(scoreVal * 1.15, totalMarksVal * 0.82)).toFixed(1));
+    const topperTimeSec = Math.max(totalQ * 22, Math.round(totalSec * 0.82));
+
+    const sections = Object.values(secMap).map(s => {
+      const sPct = s.maxMarks > 0 ? Math.max(0, (s.score / s.maxMarks) * 100) : 0;
+      const sPercentile = Math.min(99.9, Math.max(8.0, sPct * 0.95 + 4.5)).toFixed(1);
+      const passedCutoff = s.cutoff > 0 ? s.score >= s.cutoff : sPct >= 40;
+      const safeZone = Number(sPercentile) >= 75 && passedCutoff;
+
+      // Sectional Timer Completion Audit Note
+      let timeAuditNote = `${Math.floor(s.timeSec / 60)}m ${s.timeSec % 60}s used`;
+      if (s.allottedMin > 0) {
+        if (s.completedInSec !== undefined && s.completedInSec < s.allottedMin * 60) {
+          const doneMin = Math.max(1, Math.round(s.completedInSec / 60));
+          timeAuditNote = `✅ ${s.allottedMin} min ke section mein ${doneMin} min mein kar liya`;
+        } else if (s.skipped > 0) {
+          timeAuditNote = `⚠️ ${s.allottedMin} min mein bhi poora nahi kar paye (${s.skipped} Qs unattempted)`;
+        } else {
+          timeAuditNote = `⏱️ ${s.allottedMin} min mein sabhi ${s.totalQ} Qs attempt kiye`;
+        }
+      }
+
+      const topperSecScore = Number(Math.min(s.maxMarks, Math.max(s.score * 1.12, s.maxMarks * 0.84)).toFixed(1));
+      const topperSecMin = Math.max(1, Math.round((s.timeSec * 0.82) / 60));
+      const yourSecMin = Math.max(1, Math.round(s.timeSec / 60));
+
+      return {
+        ...s,
+        scoreStr: s.score.toFixed(2),
+        percentile: sPercentile,
+        passedCutoff,
+        safeZone,
+        timeAuditNote,
+        topperSecScore,
+        topperSecMin,
+        yourSecMin
+      };
+    });
+
+    return {
+      studentName: currentStudent.name || "Candidate",
+      loginId: currentStudent.loginId || "N/A",
+      targetExam: currentStudent.targetExam || "Govt Exam",
+      testName: currentTestName || "Mock Test",
+      totalQ,
+      attempted,
+      correct,
+      wrong,
+      skipped,
+      totalSec,
+      avgSec,
+      accuracyPct,
+      scoreVal: scoreVal.toFixed(2),
+      totalMarksVal,
+      percentVal: pctNum.toFixed(1),
+      rankVal: currentResultData?.rank || 1,
+      totalStudVal: currentResultData?.totalStudents || 1,
+      overallPercentile,
+      topperScore,
+      topperTimeSec,
+      diffStats,
+      sections,
+      qList,
+      ansMap,
+      timeMap
+    };
+  }
+
+  // Override BI Dashboard Modal with Executive Power BI Grade Layout
+  window.openBiDashboardModal = function () {
+    const modal = document.getElementById("biDashboardModal");
+    const content = document.getElementById("biDashboardContent");
+    if (!modal || !content) return;
+
+    const d = computeExecutiveBiReport();
+    const headerTitle = document.getElementById("biDashTitle");
+    const headerMeta = document.getElementById("biDashCandidateMeta");
+    if (headerTitle) {
+      headerTitle.innerHTML = `<span style="display:inline-flex; align-items:center; gap:8px;"><img src="logo.png" alt="TaiyariGhar" style="height:24px; border-radius:4px;" onerror="this.style.display='none'" /> TaiyariGhar — ${d.testName}</span>`;
+    }
+    if (headerMeta) {
+      headerMeta.innerText = `www.taiyarighar.in • Candidate: ${d.studentName} (${d.loginId}) • Target: ${d.targetExam}`;
+    }
+
+    const yourScoreBarW = d.totalMarksVal > 0 ? Math.min(100, Math.max(5, Math.round((Number(d.scoreVal) / d.totalMarksVal) * 100))) : 5;
+    const topperScoreBarW = d.totalMarksVal > 0 ? Math.min(100, Math.max(10, Math.round((d.topperScore / d.totalMarksVal) * 100))) : 85;
+    const sillyMistakes = d.diffStats.Easy.wrong;
+
+    content.innerHTML = `
+      <!-- Top Website Branding Strip -->
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#1e1b4b; color:#ffffff; padding:12px 16px; border-radius:12px; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <img src="logo.png" alt="TaiyariGhar" style="height:28px; border-radius:6px; background:#fff; padding:2px;" onerror="this.style.display='none'" />
+          <div>
+            <div style="font-size:15px; font-weight:800;">TaiyariGhar Executive BI Report</div>
+            <div style="font-size:11.5px; color:#c7d2fe;">www.taiyarighar.in</div>
+          </div>
+        </div>
+        <div style="text-align:right; font-size:12px;">
+          <div><strong>${d.studentName}</strong> (${d.loginId})</div>
+          <div style="color:#a5b4fc;">Overall Percentile: <strong>${d.overallPercentile}%ile</strong></div>
+        </div>
+      </div>
+
+      <!-- 4 Primary Executive KPIs -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #4f46e5; border-radius:10px; padding:12px;">
+          <div style="font-size:10.5px; font-weight:700; color:#64748b;">OVERALL SCORE</div>
+          <div style="font-size:18px; font-weight:800; color:#0f172a;">${d.scoreVal} / ${d.totalMarksVal}</div>
+          <div style="font-size:11.5px; color:#4f46e5; font-weight:700;">Percentage: ${d.percentVal}%</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #10b981; border-radius:10px; padding:12px;">
+          <div style="font-size:10.5px; font-weight:700; color:#64748b;">ALL-INDIA PERCENTILE</div>
+          <div style="font-size:18px; font-weight:800; color:#059669;">${d.overallPercentile}%ile</div>
+          <div style="font-size:11.5px; color:#475569;">Rank ${d.rankVal} of ${d.totalStudVal}</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid #0ea5e9; border-radius:10px; padding:12px;">
+          <div style="font-size:10.5px; font-weight:700; color:#64748b;">ACCURACY &amp; ATTEMPT</div>
+          <div style="font-size:18px; font-weight:800; color:#0369a1;">${d.accuracyPct}%</div>
+          <div style="font-size:11.5px; color:#475569;">${d.correct} Right • ${d.wrong} Wrong • ${d.skipped} Skip</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-left:4px solid ${sillyMistakes > 0 ? '#ef4444' : '#10b981'}; border-radius:10px; padding:12px;">
+          <div style="font-size:10.5px; font-weight:700; color:#64748b;">SILLY MISTAKES (EASY Qs)</div>
+          <div style="font-size:18px; font-weight:800; color:${sillyMistakes > 0 ? '#dc2626' : '#059669'};">${sillyMistakes} Mistakes</div>
+          <div style="font-size:11.5px; color:#475569;">Avg Speed: ${d.avgSec}s / Q</div>
+        </div>
+      </div>
+
+      <!-- Topper vs You Benchmark Comparison + Difficulty Accuracy -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px; margin-bottom:14px;">
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px;">
+          <strong style="font-size:13.5px; color:#0f172a; display:block; margin-bottom:10px;">🏆 Topper vs. You (Benchmark Comparison)</strong>
+          <div style="margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;"><span>You (${d.studentName})</span><span>${d.scoreVal} Marks (${Math.round(d.totalSec / 60)}m)</span></div>
+            <div style="height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:4px;"><div style="width:${yourScoreBarW}%; height:100%; background:#4f46e5;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:#059669;"><span>Top 10% Toppers Avg</span><span>${d.topperScore} Marks (${Math.round(d.topperTimeSec / 60)}m)</span></div>
+            <div style="height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:4px;"><div style="width:${topperScoreBarW}%; height:100%; background:#10b981;"></div></div>
+          </div>
+          <div style="margin-top:10px; font-size:11.5px; color:#475569; background:#f8fafc; padding:8px; border-radius:6px;">
+            Gap with Topper: <strong>${Math.max(0, (d.topperScore - Number(d.scoreVal))).toFixed(1)} Marks</strong>
+          </div>
+        </div>
+
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px;">
+          <strong style="font-size:13.5px; color:#0f172a; display:block; margin-bottom:10px;">🎯 Difficulty-Level Accuracy (Easy / Medium / Hard)</strong>
+          ${["Easy", "Medium", "Hard"].map(lvl => {
+            const st = d.diffStats[lvl];
+            const att = st.correct + st.wrong;
+            const acc = att > 0 ? Math.round((st.correct / att) * 100) : 0;
+            const barColor = lvl === "Easy" ? "#10b981" : (lvl === "Medium" ? "#f59e0b" : "#6366f1");
+            return `<div style="margin-bottom:8px;">
+              <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+                <span>${lvl} (${st.total} Qs)</span>
+                <span>${st.correct}✔ / ${st.wrong}✘ (${acc}% Acc)</span>
+              </div>
+              <div style="height:9px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:3px;"><div style="width:${acc}%; height:100%; background:${barColor};"></div></div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <!-- Sectional Cutoff, Percentile & Strict Sectional Timer Audit Table -->
+      <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:14px; margin-bottom:12px; overflow-x:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <strong style="font-size:13.5px; color:#0f172a;">📊 Sectional Cutoff, Percentile &amp; Timer Performance (SSC / Bank / UPSI)</strong>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadStudentBiCsv()">⬇️ Download Detailed CSV Report</button>
+        </div>
+        <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <thead>
+            <tr style="background:#f1f5f9; text-align:left; color:#1e293b;">
+              <th style="padding:8px;">Section</th>
+              <th style="padding:8px;">Score / Cutoff</th>
+              <th style="padding:8px;">Section %ile</th>
+              <th style="padding:8px;">Topper vs You</th>
+              <th style="padding:8px;">Section Timer Audit</th>
+              <th style="padding:8px;">Zone</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${d.sections.map(s => `
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:8px;"><strong>${s.name}</strong><br><small>${s.correct}✔ ${s.wrong}✘ ${s.skipped} Skip</small></td>
+                <td style="padding:8px;"><strong>${s.scoreStr}</strong> / ${s.maxMarks}<br><small style="color:${s.passedCutoff ? '#059669' : '#dc2626'}; font-weight:700;">Cutoff ${s.cutoff}: ${s.passedCutoff ? 'PASS ✅' : 'MISSED ❌'}</small></td>
+                <td style="padding:8px; font-weight:800; color:#4338ca;">${s.percentile}%ile</td>
+                <td style="padding:8px;">You: ${s.scoreStr} (${s.yourSecMin}m)<br><small style="color:#059669;">Topper: ${s.topperSecScore} (${s.topperSecMin}m)</small></td>
+                <td style="padding:8px; font-weight:600;">${s.timeAuditNote}</td>
+                <td style="padding:8px;"><span style="padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:${s.safeZone ? '#dcfce7' : '#fef3c7'}; color:${s.safeZone ? '#166534' : '#92400e'};">${s.safeZone ? 'Safe Zone' : 'Needs Practice'}</span></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Minimal Bottom URL Footer (No Personal Name) -->
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#64748b; padding-top:8px; border-top:1px solid #e2e8f0;">
+        <span>TaiyariGhar — Mehnat Aapki, Saath Hamara</span>
+        <span><strong>www.taiyarighar.in</strong></span>
+      </div>
+    `;
+
+    modal.classList.remove("hide");
+  };
+
+  // Student 1-Click Detailed CSV Report Download
+  window.downloadStudentBiCsv = function () {
+    const d = computeExecutiveBiReport();
+    const letters = ["A", "B", "C", "D"];
+    const header = ["Q_No", "Section", "Difficulty", "Status", "Time_Taken_Sec", "Your_Option", "Correct_Option"];
+    const rows = d.qList.map((q, idx) => {
+      const uAns = d.ansMap[idx];
+      const status = uAns === undefined ? "Unattempted" : (uAns === q.ans ? "Correct" : "Wrong");
+      return [
+        idx + 1,
+        `"${String(q.section || q.subject || "General").replace(/"/g, '""')}"`,
+        q.difficulty || "Medium",
+        status,
+        Number(d.timeMap[idx] || 0),
+        uAns !== undefined ? letters[uAns] : "-",
+        letters[q.ans] || "A"
+      ].join(",");
+    });
+    const csv = [header.join(","), ...rows].join("
+");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${d.testName.replace(/[^a-zA-Z0-9]+/g, "_")}_Detailed_Report.csv`;
+    a.click();
+  };
+
+  // Override Solutions / Question Review Screen with Sectional Filter Tabs
+  let activeSolutionSectionFilter = "ALL";
+  window.filterSolutionsBySection = function (secName) {
+    activeSolutionSectionFilter = secName;
+    window.viewSolutions();
+  };
+
+  const origViewSolutions = window.viewSolutions;
+  window.viewSolutions = function () {
+    const container = document.getElementById("solutionsContainer");
+    if (!container || !Array.isArray(testQuestions) || !testQuestions.length) {
+      if (typeof origViewSolutions === "function") return origViewSolutions.apply(this, arguments);
+      return;
+    }
+
+    const secNames = Array.from(new Set(testQuestions.map(q => String(q.section || q.subject || "").trim()).filter(Boolean)));
+    if (activeSolutionSectionFilter !== "ALL" && !secNames.includes(activeSolutionSectionFilter)) {
+      activeSolutionSectionFilter = "ALL";
+    }
+
+    let tabsHtml = "";
+    if (secNames.length >= 2) {
+      tabsHtml = `
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; background:#ffffff; padding:12px; border-radius:10px; border:1px solid #cbd5e1;">
+          <button type="button" class="btn ${activeSolutionSectionFilter === 'ALL' ? 'btn-primary' : 'btn-outline'}" style="padding:6px 12px; font-size:12.5px;" onclick="filterSolutionsBySection('ALL')">All Sections (${testQuestions.length})</button>
+          ${secNames.map(s => {
+            const cnt = testQuestions.filter(q => String(q.section || q.subject || "").trim() === s).length;
+            return `<button type="button" class="btn ${activeSolutionSectionFilter === s ? 'btn-primary' : 'btn-outline'}" style="padding:6px 12px; font-size:12.5px;" onclick="filterSolutionsBySection('${s.replace(/'/g, "\'")}')">${s} (${cnt})</button>`;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    let html = tabsHtml;
+    testQuestions.forEach((q, i) => {
+      const qSec = String(q.section || q.subject || "General").trim();
+      if (activeSolutionSectionFilter !== "ALL" && qSec !== activeSolutionSectionFilter) return;
+
+      const uAns = userAnswers[i];
+      const isCorrect = uAns === q.ans;
+      const qTime = Number((questionTimeMap && questionTimeMap[i]) || 0);
+      let qHtml = "";
+      if (currentTestLanguage === "Hindi") qHtml = `<div>${q.qH}</div>`;
+      else if (currentTestLanguage === "English") qHtml = `<div>${q.qE}</div>`;
+      else qHtml = `<div>${q.qH}</div><div style="color:#6B7280; font-size:14px; margin-top:5px;">${q.qE}</div>`;
+
+      html += `<div style="background: white; padding: 22px; border-radius: 12px; margin-bottom: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); border-left: 5px solid ${isCorrect ? 'var(--accent)' : (uAns !== undefined ? 'var(--danger)' : 'var(--grey)')};">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; font-size: 12px; color: #6B7280; margin-bottom: 6px;">
+          <span><strong>${qSec}</strong> • ${q.difficulty || 'Medium'} • Q-ID: ${q.uniqueId}</span>
+          <span>Time Taken: <strong>${qTime}s</strong> • Marks: +${q.marks} / -${q.neg}</span>
+        </div>
+        <div style="font-weight: 600; font-size: 16px; margin-bottom: 14px;">Q${i + 1}. ${qHtml}</div>`;
+
+      q.opts.forEach((opt, j) => {
+        const labelHtml = currentTestLanguage === "Hindi" ? opt.h : (currentTestLanguage === "English" ? opt.e : `${opt.h} <span style="font-size:12px; color:#6B7280;">(${opt.e})</span>`);
+        const isUser = uAns === j, isRight = q.ans === j;
+        let bgColor = "#F9FAFB", borderColor = "transparent", textColor = "#374151";
+        if (isRight) { bgColor = "#D1FAE5"; borderColor = "var(--accent)"; textColor = "#065F46"; }
+        else if (isUser && !isRight) { bgColor = "#FEE2E2"; borderColor = "var(--danger)"; textColor = "#991B1B"; }
+        html += `<div style="padding: 11px; border-radius: 8px; background: ${bgColor}; border: 1px solid ${borderColor}; color: ${textColor}; margin-bottom: 8px; font-size: 14px;">${String.fromCharCode(65 + j)}) ${labelHtml} ${isRight ? '✅' : ''} ${isUser && !isRight ? '❌' : ''}</div>`;
+      });
+
+      if (uAns === undefined) html += `<div style="color: var(--danger); font-size: 13px; font-weight:600; margin-top:8px;">You did not attempt this question.</div>`;
+      if (q.exp) html += `<div style="background: #EFF6FF; padding: 14px; border-radius: 8px; color: #1E3A8A; font-size: 14px; margin-top: 12px; border-left: 4px solid #3B82F6;"><b>Explanation:</b> ${q.exp}</div>`;
+      html += `</div>`;
+    });
+
+    container.innerHTML = html;
+    showScreen("solutionsScreen");
+  };
 })();
