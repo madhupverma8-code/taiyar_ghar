@@ -7027,3 +7027,65 @@ window.backToMockTestsView = function () {
 
   setTimeout(refreshD1TestsAndActiveSubCat, 900);
 })();
+
+
+// =========================================================================
+// FIX V42: UNREGISTER STALE SERVICE WORKER CACHE SO GITHUB UPDATES LOAD INSTANTLY
+// =========================================================================
+(function clearStaleServiceWorkerCaches() {
+  try {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(regs => {
+        regs.forEach(r => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+    if ("caches" in window) {
+      caches.keys().then(keys => {
+        keys.forEach(k => caches.delete(k).catch(() => {}));
+      }).catch(() => {});
+    }
+  } catch (e) {}
+})();
+
+
+// =========================================================================
+// FIX V42: AUTO-DETECT CARD NAME FOR EXISTING D1 TESTS WITH BLANK EXAMNAME
+// =========================================================================
+(function initSmartCardInferenceV42() {
+  function inferCardNameFromTitle(titleStr) {
+    const s = String(titleStr || "").toLowerCase();
+    if (!s) return "";
+    if (s.includes("previous year") || s.includes("pyp") || s.includes("memory based")) return "Previous Year Paper (PYP)";
+    if (s.includes("mini mock") || s.includes("speed booster")) return "Mini Mock / Speed Booster";
+    if (s.includes("sectional") || s.includes("subject test")) return "Sectional / Subject Test";
+    if (s.includes("chapter") || s.includes("topic")) return "Chapter / Topic-wise Test";
+    if (s.includes("full length") || s.includes("full mock")) return "Full Length Mock Test";
+    return "";
+  }
+
+  function patchAllTestsCardNames() {
+    if (!Array.isArray(allTests)) return;
+    allTests.forEach(t => {
+      if (!String(t.examName || "").trim()) {
+        const inferred = inferCardNameFromTitle(t.testName || t.title);
+        if (inferred) t.examName = inferred;
+      }
+    });
+  }
+
+  const prevLoadSub = window.loadTestsForSubCat;
+  if (typeof prevLoadSub === "function") {
+    window.loadTestsForSubCat = function () {
+      patchAllTestsCardNames();
+      return prevLoadSub.apply(this, arguments);
+    };
+  }
+
+  const prevLoadExam = window.loadTestsForExamName;
+  if (typeof prevLoadExam === "function") {
+    window.loadTestsForExamName = function () {
+      patchAllTestsCardNames();
+      return prevLoadExam.apply(this, arguments);
+    };
+  }
+})();

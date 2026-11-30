@@ -4040,3 +4040,22 @@ window.exportAllDataExcel = async function (type) {
     }
   };
 })();
+
+
+// =========================================================================
+// FIX V42: UNREGISTER STALE SERVICE WORKER CACHE SO GITHUB UPDATES LOAD INSTANTLY
+// =========================================================================
+(function clearStaleServiceWorkerCaches() {
+  try {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(regs => {
+        regs.forEach(r => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+    if ("caches" in window) {
+      caches.keys().then(keys => {
+        keys.forEach(k => caches.delete(k).catch(() => {}));
+      }).catch(() => {});
+    }
+  } catch (e) {}
+})();
