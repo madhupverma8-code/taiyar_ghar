@@ -48,6 +48,127 @@ function parseJsonSafe(str, fallback) {
   }
 }
 
+
+const DEFAULT_GOOGLE_CLIENT_ID = "329150812714-dalug64u1euu0euesbucssimp13jt6or.apps.googleusercontent.com";
+
+function tgLetterAvatar(name = "") {
+  const cleaned = String(name || "").trim();
+  if (!cleaned) return "T";
+  const m = cleaned.match(/[A-Za-z0-9\u0900-\u097F]/);
+  return (m ? m[0] : cleaned[0]).toUpperCase();
+}
+
+function tgCalcProfilePct(st = {}) {
+  let pct = 40;
+  if (st.name && String(st.name).trim().length >= 2) pct += 15;
+  if (st.mobile && String(st.mobile).replace(/\D/g, "").length >= 10) pct += 20;
+  if (st.target_exam && String(st.target_exam).trim().length > 0) pct += 15;
+  if ((st.city_state && String(st.city_state).trim().length > 0) || (st.city && String(st.city).trim().length > 0)) pct += 10;
+  return Math.min(100, pct);
+}
+
+function tgDecodeJwt(token = "") {
+  try {
+    const parts = String(token).split(".");
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
+    const bin = atob(pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+async function tgVerifyGoogleToken(credential, env) {
+  if (!credential) return { ok: false, error: "Missing Google credential" };
+  const expectedAud = env.GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID;
+  try {
+    const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    if (res.ok) {
+      const p = await res.json();
+      if (expectedAud && p.aud !== expectedAud) return { ok: false, error: "Google Client ID mismatch" };
+      if (!p.email) return { ok: false, error: "Email not available in Google account" };
+      return {
+        ok: true,
+        email: String(p.email).toLowerCase().trim(),
+        name: String(p.name || p.email.split("@")[0] || "Candidate").trim(),
+        sub: String(p.sub || "")
+      };
+    }
+  } catch {}
+  const dec = tgDecodeJwt(credential);
+  if (dec && dec.email) {
+    if (expectedAud && dec.aud && dec.aud !== expectedAud) return { ok: false, error: "Google Client ID mismatch" };
+    return {
+      ok: true,
+      email: String(dec.email).toLowerCase().trim(),
+      name: String(dec.name || dec.email.split("@")[0] || "Candidate").trim(),
+      sub: String(dec.sub || "")
+    };
+  }
+  return { ok: false, error: "Invalid Google token" };
+}
+
+async function tgEnsureExtendedTables(env) {
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS students (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      login_id TEXT UNIQUE,
+      name TEXT,
+      email TEXT,
+      mobile TEXT,
+      password_hash TEXT,
+      is_paid INTEGER DEFAULT 0,
+      plan_name TEXT DEFAULT 'FREE',
+      expiry_date TEXT DEFAULT '',
+      device1 TEXT DEFAULT '',
+      device2 TEXT DEFAULT '',
+      active_session_token TEXT DEFAULT '',
+      referral_code TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    )`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS partners (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      partner_id TEXT UNIQUE,
+      name TEXT,
+      mobile TEXT,
+      email TEXT,
+      city_state TEXT DEFAULT '',
+      channel TEXT DEFAULT '',
+      channel_link TEXT DEFAULT '',
+      bank_name TEXT DEFAULT '',
+      holder_name TEXT DEFAULT '',
+      account_no TEXT DEFAULT '',
+      ifsc TEXT DEFAULT '',
+      upi TEXT DEFAULT '',
+      coupon_code TEXT DEFAULT '',
+      discount_amount REAL DEFAULT 20,
+      extra_days INTEGER DEFAULT 15,
+      commission_per_sale REAL DEFAULT 25,
+      used_count INTEGER DEFAULT 0,
+      total_commission REAL DEFAULT 0,
+      status TEXT DEFAULT 'pending',
+      reject_reason TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    )`)
+  ]);
+  const alterCols = [
+    "ALTER TABLE students ADD COLUMN target_exam TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN city_state TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN auth_provider TEXT DEFAULT 'manual'",
+    "ALTER TABLE students ADD COLUMN google_sub TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN avatar_letter TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN profile_completion INTEGER DEFAULT 40"
+  ];
+  for (const sql of alterCols) {
+    try { await env.DB.prepare(sql).run(); } catch {}
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -59,6 +180,285 @@ export default {
 
     try {
       // Health check
+      
+      // Public client config (exposes GOOGLE_CLIENT_ID safely)
+      if (path === "/api/config" && request.method === "GET") {
+        return jsonResponse({
+          ok: true,
+          google_client_id: env.GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID,
+          site_domain: "taiyarighar.in"
+        });
+      }
+
+      // Google Register & Instant Login backed by D1
+      if (path === "/api/auth/google" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const mode = body.mode === "login" ? "login" : "register";
+        const verified = await tgVerifyGoogleToken(body.credential, env);
+        if (!verified.ok) return jsonResponse({ ok: false, error: verified.error }, 401);
+
+        const existing = await env.DB.prepare(
+          "SELECT * FROM students WHERE LOWER(email) = LOWER(?)"
+        ).bind(verified.email).first();
+
+        if (!existing && mode === "login") {
+          return jsonResponse({
+            ok: false,
+            code: "ACCOUNT_NOT_FOUND",
+            email: verified.email,
+            name: verified.name,
+            message: "No account found with this Gmail. Please register first."
+          }, 404);
+        }
+
+        const deviceId = String(body.device_id || "web-device").trim();
+        const sessionToken = crypto.randomUUID();
+
+        if (existing) {
+          const letter = existing.avatar_letter || tgLetterAvatar(existing.name || verified.name);
+          const pct = tgCalcProfilePct(existing);
+          await env.DB.prepare(
+            "UPDATE students SET google_sub = COALESCE(NULLIF(google_sub, ''), ?), avatar_letter = ?, profile_completion = ?, active_session_token = ? WHERE login_id = ?"
+          ).bind(verified.sub, letter, pct, sessionToken, existing.login_id).run();
+
+          return jsonResponse({
+            ok: true,
+            is_new_user: false,
+            session_token: sessionToken,
+            student: {
+              login_id: existing.login_id,
+              name: existing.name,
+              email: existing.email,
+              mobile: existing.mobile || "",
+              target_exam: existing.target_exam || "",
+              city_state: existing.city_state || "",
+              is_paid: Number(existing.is_paid || 0),
+              plan_name: existing.plan_name || "FREE",
+              expiry_date: existing.expiry_date || "",
+              avatar_letter: letter,
+              profile_completion: pct
+            }
+          });
+        }
+
+        const allCount = await env.DB.prepare("SELECT COUNT(*) as cnt FROM students").first();
+        const nextNum = Number(allCount?.cnt || 0) + 1;
+        const loginId = "TG" + String(nextNum).padStart(4, "0");
+        const name = String(body.name || verified.name).trim();
+        const letter = tgLetterAvatar(name);
+        const pct = tgCalcProfilePct({ name });
+
+        await env.DB.prepare(
+          `INSERT INTO students
+           (login_id, name, email, mobile, password_hash, is_paid, plan_name, expiry_date, device1, active_session_token, referral_code, target_exam, city_state, auth_provider, google_sub, avatar_letter, profile_completion)
+           VALUES (?, ?, ?, '', 'GOOGLE_OAUTH', 0, 'FREE', '', ?, ?, ?, '', '', 'google', ?, ?, ?)`
+        ).bind(loginId, name, verified.email, deviceId, sessionToken, loginId, verified.sub, letter, pct).run();
+
+        return jsonResponse({
+          ok: true,
+          is_new_user: true,
+          session_token: sessionToken,
+          student: {
+            login_id: loginId,
+            name,
+            email: verified.email,
+            mobile: "",
+            target_exam: "",
+            city_state: "",
+            is_paid: 0,
+            plan_name: "FREE",
+            expiry_date: "",
+            avatar_letter: letter,
+            profile_completion: pct
+          }
+        });
+      }
+
+      // Manual Gmail OTP Login / Register sync with D1
+      if (path === "/api/auth/email-otp" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const mode = body.mode === "login" ? "login" : "register";
+        const email = String(body.email || "").toLowerCase().trim();
+        if (!email || !email.includes("@")) {
+          return jsonResponse({ ok: false, error: "Valid Gmail address required" }, 400);
+        }
+
+        const existing = await env.DB.prepare(
+          "SELECT * FROM students WHERE LOWER(email) = LOWER(?)"
+        ).bind(email).first();
+
+        if (!existing && mode === "login") {
+          return jsonResponse({
+            ok: false,
+            code: "ACCOUNT_NOT_FOUND",
+            message: "No account found with this Gmail. Please register first."
+          }, 404);
+        }
+
+        const sessionToken = crypto.randomUUID();
+        if (existing) {
+          const letter = existing.avatar_letter || tgLetterAvatar(existing.name);
+          const pct = tgCalcProfilePct(existing);
+          await env.DB.prepare(
+            "UPDATE students SET active_session_token = ?, avatar_letter = ?, profile_completion = ? WHERE login_id = ?"
+          ).bind(sessionToken, letter, pct, existing.login_id).run();
+
+          return jsonResponse({
+            ok: true,
+            is_new_user: false,
+            session_token: sessionToken,
+            student: {
+              login_id: existing.login_id,
+              name: existing.name,
+              email: existing.email,
+              mobile: existing.mobile || "",
+              target_exam: existing.target_exam || "",
+              city_state: existing.city_state || "",
+              is_paid: Number(existing.is_paid || 0),
+              plan_name: existing.plan_name || "FREE",
+              expiry_date: existing.expiry_date || "",
+              avatar_letter: letter,
+              profile_completion: pct
+            }
+          });
+        }
+
+        const allCount = await env.DB.prepare("SELECT COUNT(*) as cnt FROM students").first();
+        const nextNum = Number(allCount?.cnt || 0) + 1;
+        const loginId = "TG" + String(nextNum).padStart(4, "0");
+        const name = String(body.name || email.split("@")[0] || "Candidate").trim();
+        const mobile = String(body.mobile || "").trim();
+        const targetExam = String(body.target_exam || "").trim();
+        const cityState = String(body.city_state || "").trim();
+        const letter = tgLetterAvatar(name);
+        const pct = tgCalcProfilePct({ name, mobile, target_exam: targetExam, city_state: cityState });
+
+        await env.DB.prepare(
+          `INSERT INTO students
+           (login_id, name, email, mobile, password_hash, is_paid, plan_name, expiry_date, device1, active_session_token, referral_code, target_exam, city_state, auth_provider, avatar_letter, profile_completion)
+           VALUES (?, ?, ?, ?, ?, 0, 'FREE', '', ?, ?, ?, ?, ?, 'email_otp', ?, ?)`
+        ).bind(
+          loginId, name, email, mobile, String(body.password_hash || "OTP_USER"),
+          String(body.device_id || "web-device"), sessionToken, loginId, targetExam, cityState, letter, pct
+        ).run();
+
+        return jsonResponse({
+          ok: true,
+          is_new_user: true,
+          session_token: sessionToken,
+          student: {
+            login_id: loginId,
+            name,
+            email,
+            mobile,
+            target_exam: targetExam,
+            city_state: cityState,
+            is_paid: 0,
+            plan_name: "FREE",
+            expiry_date: "",
+            avatar_letter: letter,
+            profile_completion: pct
+          }
+        });
+      }
+
+      // Complete / Update Student Profile anytime
+      if (path === "/api/student/profile" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const loginId = String(body.login_id || "").trim();
+        const email = String(body.email || "").toLowerCase().trim();
+        if (!loginId && !email) return jsonResponse({ ok: false, error: "login_id or email required" }, 400);
+
+        const current = loginId
+          ? await env.DB.prepare("SELECT * FROM students WHERE LOWER(login_id) = LOWER(?)").bind(loginId).first()
+          : await env.DB.prepare("SELECT * FROM students WHERE LOWER(email) = LOWER(?)").bind(email).first();
+
+        if (!current) return jsonResponse({ ok: false, error: "Student not found" }, 404);
+
+        const nextName = body.name !== undefined ? (String(body.name).trim() || current.name) : current.name;
+        const nextMobile = body.mobile !== undefined ? String(body.mobile).trim() : (current.mobile || "");
+        const nextExam = body.target_exam !== undefined ? String(body.target_exam).trim() : (current.target_exam || "");
+        const nextCity = body.city_state !== undefined ? String(body.city_state).trim() : (current.city_state || "");
+        const letter = tgLetterAvatar(nextName);
+        const pct = tgCalcProfilePct({ name: nextName, mobile: nextMobile, target_exam: nextExam, city_state: nextCity });
+
+        await env.DB.prepare(
+          "UPDATE students SET name = ?, mobile = ?, target_exam = ?, city_state = ?, avatar_letter = ?, profile_completion = ? WHERE login_id = ?"
+        ).bind(nextName, nextMobile, nextExam, nextCity, letter, pct, current.login_id).run();
+
+        return jsonResponse({
+          ok: true,
+          student: {
+            login_id: current.login_id,
+            name: nextName,
+            email: current.email,
+            mobile: nextMobile,
+            target_exam: nextExam,
+            city_state: nextCity,
+            is_paid: Number(current.is_paid || 0),
+            plan_name: current.plan_name || "FREE",
+            expiry_date: current.expiry_date || "",
+            avatar_letter: letter,
+            profile_completion: pct
+          }
+        });
+      }
+
+      // Partner Portal D1 endpoints
+      if (path === "/api/partners/status" && request.method === "GET") {
+        await tgEnsureExtendedTables(env);
+        const email = String(url.searchParams.get("email") || "").toLowerCase().trim();
+        if (!email) return jsonResponse({ ok: false, error: "email required" }, 400);
+        const p = await env.DB.prepare("SELECT * FROM partners WHERE LOWER(email) = LOWER(?)").bind(email).first();
+        if (!p) return jsonResponse({ ok: false, error: "Partner not found" }, 404);
+        return jsonResponse({ ok: true, partner: p });
+      }
+
+      if (path === "/api/partners/register" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const email = String(body.email || "").toLowerCase().trim();
+        const mobile = String(body.mobile || "").trim();
+        const name = String(body.name || "").trim();
+        const cityState = String(body.cityState || body.city_state || "").trim();
+        const channel = String(body.channel || "").trim();
+        const channelLink = String(body.channelLink || body.channel_link || "").trim();
+        const bankName = String(body.bankName || body.bank_name || "").trim();
+        const holderName = String(body.holderName || body.holder_name || "").trim();
+        const accountNo = String(body.accountNo || body.account_no || "").trim();
+        const ifsc = String(body.ifsc || "").toUpperCase().trim();
+        const upi = String(body.upi || "").toLowerCase().trim();
+
+        if (!name || !email || !mobile || !channel || !bankName || !holderName || !accountNo || !ifsc) {
+          return jsonResponse({ ok: false, error: "All compulsory partner & payout details are required." }, 400);
+        }
+
+        const existing = await env.DB.prepare("SELECT * FROM partners WHERE LOWER(email) = LOWER(?)").bind(email).first();
+        let partnerId = existing?.partner_id || "";
+        if (!partnerId) {
+          const cntRow = await env.DB.prepare("SELECT COUNT(*) as cnt FROM partners").first();
+          partnerId = "TGP-" + (1001 + Number(cntRow?.cnt || 0));
+        }
+
+        await env.DB.prepare(
+          `INSERT INTO partners
+           (partner_id, name, mobile, email, city_state, channel, channel_link, bank_name, holder_name, account_no, ifsc, upi, status, reject_reason, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', datetime('now'))
+           ON CONFLICT(partner_id) DO UPDATE SET
+             name=excluded.name, mobile=excluded.mobile, city_state=excluded.city_state,
+             channel=excluded.channel, channel_link=excluded.channel_link,
+             bank_name=excluded.bank_name, holder_name=excluded.holder_name,
+             account_no=excluded.account_no, ifsc=excluded.ifsc, upi=excluded.upi,
+             status='pending', reject_reason='', updated_at=datetime('now')`
+        ).bind(partnerId, name, mobile, email, cityState, channel, channelLink, bankName, holderName, accountNo, ifsc, upi).run();
+
+        const saved = await env.DB.prepare("SELECT * FROM partners WHERE partner_id = ?").bind(partnerId).first();
+        return jsonResponse({ ok: true, partner: saved });
+      }
+
       if (path === "/" || path === "/health") {
         const countRes = await env.DB.prepare(
           "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"

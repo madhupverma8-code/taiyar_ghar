@@ -7089,3 +7089,125 @@ window.backToMockTestsView = function () {
     };
   }
 })();
+
+
+// =========================================================================
+// UNIFIED GOOGLE OAUTH + MANUAL OTP + PROFILE % + GROUP D PYP GUARD (V43)
+// =========================================================================
+(function initUnifiedGoogleAuthAndPypGuardV43() {
+  // 1. Sync D1/Google auth session seamlessly with student-app.js state
+  window.addEventListener("tg:d1-auth-success", async function (ev) {
+    const st = ev.detail && ev.detail.student;
+    if (!st) return;
+    currentStudent = {
+      docId: st.loginId,
+      name: st.name,
+      email: st.email || "",
+      mobile: st.mobile || "",
+      loginId: st.loginId,
+      targetExam: st.targetExam || "",
+      cityState: st.cityState || "",
+      isPaid: Boolean(st.isPaid),
+      expiry: st.expiry || "",
+      sessionToken: "d1_" + Date.now()
+    };
+    isLoggedIn = true;
+    isFirstLoginSession = Boolean(ev.detail.isNewUser);
+    updateHeaderUI();
+    if (!isDataLoaded) {
+      await fetchSettingsAndTests();
+    }
+    let pendingCat = sessionStorage.getItem("pendingCat");
+    if (pendingCat) {
+      sessionStorage.removeItem("pendingCat");
+      openCategory(pendingCat);
+    } else {
+      goDashboard();
+    }
+  });
+
+  // Restore stored D1/Google session on reload if present
+  try {
+    const saved = JSON.parse(localStorage.getItem("tg_user") || "null");
+    if (saved && saved.loginId && !isLoggedIn) {
+      currentStudent = {
+        docId: saved.loginId,
+        name: saved.name || "Candidate",
+        email: saved.email || "",
+        mobile: saved.mobile || "",
+        loginId: saved.loginId,
+        targetExam: saved.targetExam || "",
+        cityState: saved.cityState || "",
+        isPaid: Boolean(saved.isPaid),
+        expiry: saved.expiry || "",
+        sessionToken: saved.sessionToken || "d1_saved"
+      };
+      isLoggedIn = true;
+      updateHeaderUI();
+    }
+  } catch {}
+
+  // 2. Override showLogin & showRegister to launch 1-click Google popup first
+  //    (if user clicks X / dismisses, fallback modal opens with Google + Gmail 6-digit OTP)
+  const legacyShowLogin = window.showLogin;
+  window.showLogin = function () {
+    if (window.TaiyariGharAuth && typeof window.TaiyariGharAuth.openGoogleFirstModal === "function") {
+      window.TaiyariGharAuth.openGoogleFirstModal("login");
+      return;
+    }
+    if (typeof legacyShowLogin === "function") legacyShowLogin.apply(this, arguments);
+  };
+
+  const legacyShowRegister = window.showRegister;
+  window.showRegister = function () {
+    if (window.TaiyariGharAuth && typeof window.TaiyariGharAuth.openGoogleFirstModal === "function") {
+      window.TaiyariGharAuth.openGoogleFirstModal("register");
+      return;
+    }
+    if (typeof legacyShowRegister === "function") legacyShowRegister.apply(this, arguments);
+  };
+
+  // 3. Guarantee RRB Group D Previous Year Paper card never disappears inside Railway Exams
+  function ensureRrbGroupDPypCard() {
+    if (!Array.isArray(allExamCategories)) allExamCategories = [];
+    const hasRailwayGroupD = allExamCategories.some(c =>
+      String(c.mainCat || "").toLowerCase().includes("railway") &&
+      String(c.subCat || "").toLowerCase().includes("group d")
+    );
+    if (!hasRailwayGroupD) {
+      allExamCategories.push({
+        mainCat: "Railway Exams",
+        subCat: "RRB Group D",
+        examName: "Previous Year Paper (PYP)"
+      });
+    }
+    const hasGroupDPypCard = allExamCategories.some(c =>
+      String(c.mainCat || "").toLowerCase().includes("railway") &&
+      String(c.subCat || "").toLowerCase().includes("group d") &&
+      (String(c.examName || "").toLowerCase().includes("previous") || String(c.examName || "").toLowerCase().includes("pyp"))
+    );
+    if (!hasGroupDPypCard) {
+      allExamCategories.push({
+        mainCat: "Railway Exams",
+        subCat: "RRB Group D",
+        examName: "Previous Year Paper (PYP)"
+      });
+    }
+  }
+
+  const prevOpenCat = window.openCategory;
+  if (typeof prevOpenCat === "function") {
+    window.openCategory = async function () {
+      ensureRrbGroupDPypCard();
+      return prevOpenCat.apply(this, arguments);
+    };
+  }
+
+  const prevLoadSubV43 = window.loadTestsForSubCat;
+  if (typeof prevLoadSubV43 === "function") {
+    window.loadTestsForSubCat = function () {
+      ensureRrbGroupDPypCard();
+      return prevLoadSubV43.apply(this, arguments);
+    };
+  }
+})();

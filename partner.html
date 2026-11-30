@@ -633,6 +633,37 @@
       showView("termsView");
     }
 
+    
+    // Sync Partner registration & status with Cloudflare D1 Worker API
+    const origSubmitPartner = window.submitPartnerApplication;
+    window.submitPartnerApplication = async function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const payload = {
+        name: document.getElementById("pName")?.value.trim() || "",
+        mobile: document.getElementById("pMobile")?.value.trim() || "",
+        email: document.getElementById("pEmail")?.value.trim().toLowerCase() || "",
+        cityState: document.getElementById("pCityState")?.value.trim() || "",
+        channel: document.getElementById("pChannel")?.value || "",
+        channelLink: document.getElementById("pChannelLink")?.value.trim() || "",
+        bankName: document.getElementById("pBankName")?.value.trim() || "",
+        holderName: document.getElementById("pHolderName")?.value.trim() || "",
+        accountNo: document.getElementById("pAccountNo")?.value.trim() || "",
+        ifsc: document.getElementById("pIfsc")?.value.trim().toUpperCase() || "",
+        upi: document.getElementById("pUpi")?.value.trim().toLowerCase() || ""
+      };
+      try {
+        await fetch(base + "/api/partners/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch {}
+      if (typeof origSubmitPartner === "function") {
+        return origSubmitPartner.call(this, e);
+      }
+    };
+
     window.addEventListener("DOMContentLoaded", initPartnerPortal);
   </script>
 </body>
