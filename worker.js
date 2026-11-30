@@ -157,6 +157,18 @@ async function tgEnsureExtendedTables(env) {
     )`)
   ]);
   const alterCols = [
+    "ALTER TABLE students ADD COLUMN login_id TEXT",
+    "ALTER TABLE students ADD COLUMN name TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN email TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN mobile TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN password_hash TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN is_paid INTEGER DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN plan_name TEXT DEFAULT 'FREE'",
+    "ALTER TABLE students ADD COLUMN expiry_date TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN device1 TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN device2 TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN active_session_token TEXT DEFAULT ''",
+    "ALTER TABLE students ADD COLUMN referral_code TEXT DEFAULT ''",
     "ALTER TABLE students ADD COLUMN target_exam TEXT DEFAULT ''",
     "ALTER TABLE students ADD COLUMN city_state TEXT DEFAULT ''",
     "ALTER TABLE students ADD COLUMN auth_provider TEXT DEFAULT 'manual'",
@@ -191,6 +203,87 @@ export default {
       }
 
       // Google Register & Instant Login backed by D1
+      
+      // Pre-OTP Email Registration Check (prevents sending OTP to unregistered Gmail on Login or duplicate Gmail on Register)
+      if (path === "/api/auth/check-email" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const mode = body.mode === "login" ? "login" : "register";
+        const email = String(body.email || "").toLowerCase().trim();
+        if (!email || !email.includes("@")) {
+          return jsonResponse({ ok: false, error: "Valid Gmail address required" }, 400);
+        }
+        const existing = await env.DB.prepare(
+          "SELECT login_id, name, email FROM students WHERE LOWER(email) = LOWER(?)"
+        ).bind(email).first();
+
+        if (mode === "login" && !existing) {
+          return jsonResponse({
+            ok: false,
+            exists: false,
+            code: "ACCOUNT_NOT_FOUND",
+            message: "No account found with this Gmail. Please register first."
+          }, 404);
+        }
+        if (mode === "register" && existing) {
+          return jsonResponse({
+            ok: false,
+            exists: true,
+            code: "ACCOUNT_EXISTS",
+            message: "This Gmail is already registered. Please switch to Existing Login."
+          }, 409);
+        }
+        return jsonResponse({ ok: true, exists: Boolean(existing) });
+      }
+
+      
+      // Direct Login by Registered Gmail (no OTP required for existing registered account)
+      if (path === "/api/auth/direct-login" && request.method === "POST") {
+        await tgEnsureExtendedTables(env);
+        const body = await request.json();
+        const email = String(body.email || "").toLowerCase().trim();
+        if (!email || !email.includes("@")) {
+          return jsonResponse({ ok: false, error: "Please enter a valid Gmail address." }, 400);
+        }
+        const existing = await env.DB.prepare(
+          "SELECT * FROM students WHERE LOWER(email) = LOWER(?)"
+        ).bind(email).first();
+
+        if (!existing) {
+          return jsonResponse({
+            ok: false,
+            code: "ACCOUNT_NOT_FOUND",
+            message: "No account found with this Gmail. Please register first."
+          }, 404);
+        }
+
+        const sessionToken = crypto.randomUUID();
+        const letter = existing.avatar_letter || tgLetterAvatar(existing.name);
+        const pct = tgCalcProfilePct(existing);
+        await env.DB.prepare(
+          "UPDATE students SET active_session_token = ?, avatar_letter = ?, profile_completion = ? WHERE login_id = ?"
+        ).bind(sessionToken, letter, pct, existing.login_id).run();
+
+        return jsonResponse({
+          ok: true,
+          is_new_user: false,
+          session_token: sessionToken,
+          student: {
+            login_id: existing.login_id,
+            name: existing.name,
+            email: existing.email,
+            mobile: existing.mobile || "",
+            target_exam: existing.target_exam || "",
+            city_state: existing.city_state || "",
+            is_paid: Number(existing.is_paid || 0),
+            plan_name: existing.plan_name || "FREE",
+            expiry_date: existing.expiry_date || "",
+            avatar_letter: letter,
+            profile_completion: pct
+          }
+        });
+      }
+
       if (path === "/api/auth/google" && request.method === "POST") {
         await tgEnsureExtendedTables(env);
         const body = await request.json();

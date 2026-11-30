@@ -1,24 +1,24 @@
-// TaiyariGhar Unified Google Auth, Manual Gmail OTP, Letter Avatar & Profile Completion Client
+// TaiyariGhar Clean Auth Client (Google Sign-In, Register via Gmail OTP, Direct Gmail Login & Password Login)
 (function () {
   const WORKER_BASE = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
   const DEFAULT_CLIENT_ID = "329150812714-dalug64u1euu0euesbucssimp13jt6or.apps.googleusercontent.com";
   const APPS_SCRIPT_ENDPOINT = "https://script.google.com/macros/s/AKfycbxvoU_mH8BjfE7QdC_UOQyzDfmJsUoVcIvq9Kp3VtXutzYTFRFY0vXpzw6Uv2XAjnng5Q/exec";
 
-  let pendingManualOtp = "";
-  let pendingManualEmail = "";
-  let pendingManualExp = 0;
+  let pendingRegOtp = "";
+  let pendingRegEmail = "";
+  let pendingRegExp = 0;
 
   function injectClientStyles() {
     if (document.getElementById("tg-google-d1-styles")) return;
     const st = document.createElement("style");
     st.id = "tg-google-d1-styles";
     st.textContent = `
-      .tg-gauth-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;z-index:10050;padding:16px}
-      .tg-gauth-card{background:#fff;color:#0f172a;width:100%;max-width:430px;border-radius:14px;padding:24px;box-shadow:0 20px 45px rgba(15,23,42,.25);position:relative;max-height:92vh;overflow-y:auto}
+      .tg-gauth-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;z-index:10050;padding:16px}
+      .tg-gauth-card{background:#fff;color:#0f172a;width:100%;max-width:420px;border-radius:14px;padding:24px;box-shadow:0 20px 45px rgba(15,23,42,.24);position:relative;max-height:92vh;overflow-y:auto}
       body.tg-dark .tg-gauth-card{background:#1e293b;color:#f1f5f9;border:1px solid #334155}
       .tg-gauth-close{position:absolute;top:12px;right:12px;width:30px;height:30px;border-radius:50%;border:none;background:#f1f5f9;color:#334155;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center}
       .tg-gauth-tabs{display:flex;gap:8px;margin-bottom:14px}
-      .tg-gauth-tab{flex:1;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;font-weight:600;font-size:13px;cursor:pointer;color:#334155}
+      .tg-gauth-tab{flex:1;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;font-weight:600;font-size:13.5px;cursor:pointer;color:#334155}
       .tg-gauth-tab.active{background:#2563eb;color:#fff;border-color:#2563eb}
       .tg-gauth-divider{display:flex;align-items:center;gap:10px;margin:12px 0;font-size:12px;color:#64748b}
       .tg-gauth-divider::before,.tg-gauth-divider::after{content:"";flex:1;height:1px;background:#e2e8f0}
@@ -164,23 +164,22 @@
     return res.json();
   }
 
-  async function sendGmailOtp(email, purpose) {
-    pendingManualEmail = email.toLowerCase().trim();
-    pendingManualOtp = String(Math.floor(100000 + Math.random() * 900000));
-    pendingManualExp = Date.now() + 10 * 60 * 1000;
+  async function sendRegOtpToGmail(email) {
+    pendingRegEmail = email.toLowerCase().trim();
+    pendingRegOtp = String(Math.floor(100000 + Math.random() * 900000));
+    pendingRegExp = Date.now() + 10 * 60 * 1000;
     await fetch(APPS_SCRIPT_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action: "send_otp",
-        email: pendingManualEmail,
-        otp: pendingManualOtp,
-        purpose
+        email: pendingRegEmail,
+        otp: pendingRegOtp,
+        purpose: "Registration Verification"
       })
     });
   }
 
-  // Always opens immediately on click (zero silent failures) with 1-click Google button + One-Tap + Manual Gmail OTP
   function openGoogleFirstModal(initialMode = "register", bannerMsg = "") {
     injectClientStyles();
     let mode = initialMode === "login" ? "login" : "register";
@@ -194,44 +193,67 @@
     backdrop.innerHTML = `
       <div class="tg-gauth-card" role="dialog" aria-modal="true">
         <button type="button" class="tg-gauth-close" aria-label="Close">✕</button>
-        <div id="tgModalHeading" style="font-size:17px;font-weight:700;margin-bottom:4px;">${mode === "register" ? "Create Your TaiyariGhar Account" : "Candidate Sign In"}</div>
-        <div style="font-size:12.5px;color:#64748b;margin-bottom:12px;">Continue with Google for instant login, or verify with Gmail OTP.</div>
+        <div id="tgModalHeading" style="font-size:18px;font-weight:700;margin-bottom:4px;">${mode === "register" ? "Register" : "Login"}</div>
+        <div style="font-size:12.5px;color:#64748b;margin-bottom:12px;">${mode === "register" ? "Create your account with Google or Gmail." : "Sign in with Google, Gmail, or Password."}</div>
+
         <div class="tg-gauth-tabs">
-          <button type="button" class="tg-gauth-tab ${mode === "register" ? "active" : ""}" data-mode="register">New Register</button>
-          <button type="button" class="tg-gauth-tab ${mode === "login" ? "active" : ""}" data-mode="login">Existing Login</button>
+          <button type="button" class="tg-gauth-tab ${mode === "register" ? "active" : ""}" data-mode="register">Register</button>
+          <button type="button" class="tg-gauth-tab ${mode === "login" ? "active" : ""}" data-mode="login">Login</button>
         </div>
-        <div id="tgGsiButtonRender" style="display:flex;justify-content:center;align-items:center;min-height:44px;">
-          <span style="font-size:12px;color:#64748b;">Loading Google Sign-In...</span>
-        </div>
-        <div class="tg-gauth-divider">or continue with Gmail OTP</div>
-        <div id="tgManualRegFields" style="display:${mode === "register" ? "block" : "none"};">
+
+        <div id="tgGsiButtonRender" style="display:flex;justify-content:center;align-items:center;min-height:44px;"></div>
+
+        <!-- REGISTER VIEW: Full Name + Mobile (optional now) + Gmail OTP -->
+        <div id="tgRegisterPane" style="display:${mode === "register" ? "block" : "none"};">
+          <div class="tg-gauth-divider">or register with Gmail</div>
           <div class="tg-gauth-group">
             <label>Full Name *</label>
-            <input type="text" id="tgManName" placeholder="Enter your full name" />
+            <input type="text" id="tgRegName" placeholder="Enter your full name" />
           </div>
           <div class="tg-gauth-group">
             <label>Mobile Number (Optional now)</label>
-            <input type="tel" id="tgManMobile" maxlength="10" placeholder="10-digit mobile number" />
+            <input type="tel" id="tgRegMobile" maxlength="10" placeholder="10-digit mobile number" />
+          </div>
+          <div class="tg-gauth-group">
+            <label>Gmail Address *</label>
+            <div style="display:flex;gap:8px;">
+              <input type="email" id="tgRegEmail" placeholder="yourname@gmail.com" style="flex:1;" />
+              <button type="button" class="btn btn-primary" id="tgRegSendOtpBtn" style="white-space:nowrap;">Send OTP</button>
+            </div>
+          </div>
+          <div class="tg-gauth-group" id="tgRegOtpRow" style="display:none;">
+            <label>6-Digit OTP *</label>
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="tgRegOtpInput" maxlength="6" placeholder="6-digit OTP" style="flex:1;letter-spacing:2px;font-weight:700;" />
+              <button type="button" class="btn btn-accent" id="tgRegVerifyBtn">Create Account</button>
+            </div>
           </div>
         </div>
-        <div class="tg-gauth-group">
-          <label>Gmail Address *</label>
-          <div style="display:flex;gap:8px;">
-            <input type="email" id="tgManEmail" placeholder="yourname@gmail.com" style="flex:1;" />
-            <button type="button" class="btn btn-primary" id="tgManSendOtpBtn" style="white-space:nowrap;">Send OTP</button>
+
+        <!-- LOGIN VIEW: Direct Gmail Login OR Password Login (NO OTP login option) -->
+        <div id="tgLoginPane" style="display:${mode === "login" ? "block" : "none"};">
+          <div class="tg-gauth-divider">or login with Gmail</div>
+          <div class="tg-gauth-group">
+            <label>Registered Gmail Address</label>
+            <div style="display:flex;gap:8px;">
+              <input type="email" id="tgDirectLoginEmail" placeholder="yourname@gmail.com" style="flex:1;" />
+              <button type="button" class="btn btn-primary" id="tgDirectLoginBtn" style="white-space:nowrap;">Login with Gmail</button>
+            </div>
           </div>
-        </div>
-        <div class="tg-gauth-group" id="tgManOtpRow" style="display:none;">
-          <label>Enter 6-Digit Gmail OTP *</label>
-          <div style="display:flex;gap:8px;">
-            <input type="text" id="tgManOtpInput" maxlength="6" placeholder="6-digit OTP" style="flex:1;letter-spacing:2px;font-weight:700;" />
-            <button type="button" class="btn btn-accent" id="tgManVerifyBtn">Verify &amp; Continue</button>
+
+          <div class="tg-gauth-divider">or login with password</div>
+          <div class="tg-gauth-group">
+            <label>Email, Mobile, or Student ID</label>
+            <input type="text" id="tgPassLoginId" placeholder="Enter Email, Mobile, or Student ID" />
           </div>
+          <div class="tg-gauth-group">
+            <label>Password</label>
+            <input type="password" id="tgPassLoginPwd" placeholder="Enter your password" />
+          </div>
+          <button type="button" class="btn btn-outline" id="tgPassLoginBtn" style="width:100%;padding:9px 12px;">Login with Password</button>
         </div>
+
         <div class="tg-gauth-msg" id="tgGauthStatusMsg">${bannerMsg}</div>
-        <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0;text-align:center;font-size:12px;">
-          <a href="javascript:void(0)" id="tgClassicPassLink" style="color:#4f46e5;font-weight:600;text-decoration:none;">Login with Student ID &amp; Password instead →</a>
-        </div>
       </div>
     `;
     document.body.appendChild(backdrop);
@@ -241,20 +263,11 @@
     backdrop.querySelector(".tg-gauth-close").onclick = () => backdrop.remove();
     backdrop.onclick = (e) => { if (e.target === backdrop) backdrop.remove(); };
 
-    backdrop.querySelector("#tgClassicPassLink").onclick = () => {
-      backdrop.remove();
-      if (typeof window._tgLegacyShowLogin === "function") {
-        window._tgLegacyShowLogin();
-      } else {
-        document.getElementById("loginScreen")?.classList.remove("hide");
-      }
-    };
-
     const renderGoogleBtn = (gsiOk, clientId) => {
       const slot = backdrop.querySelector("#tgGsiButtonRender");
       if (!slot) return;
       if (!gsiOk || !window.google?.accounts?.id) {
-        slot.innerHTML = `<span style="font-size:12px;color:#64748b;">Use Gmail OTP below to continue</span>`;
+        slot.innerHTML = "";
         return;
       }
       slot.innerHTML = "";
@@ -271,16 +284,10 @@
             } else {
               statusEl.className = "tg-gauth-msg";
               statusEl.textContent = data.message || data.error || "Sign-in could not be completed.";
-              if (data.code === "ACCOUNT_NOT_FOUND") {
-                mode = "register";
-                headingEl.textContent = "Create Your TaiyariGhar Account";
-                backdrop.querySelectorAll(".tg-gauth-tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === "register"));
-                backdrop.querySelector("#tgManualRegFields").style.display = "block";
-              }
             }
-          } catch (err) {
+          } catch {
             statusEl.className = "tg-gauth-msg";
-            statusEl.textContent = "Network error during Google sign-in. Try again or use Gmail OTP.";
+            statusEl.textContent = "Network error during Google sign-in.";
           }
         }
       });
@@ -290,20 +297,22 @@
         width: 350,
         text: mode === "register" ? "signup_with" : "signin_with"
       });
-      try { window.google.accounts.id.prompt(); } catch {}
+    };
+
+    const setActiveTab = (nextMode) => {
+      mode = nextMode === "login" ? "login" : "register";
+      headingEl.textContent = mode === "register" ? "Register" : "Login";
+      backdrop.querySelectorAll(".tg-gauth-tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+      backdrop.querySelector("#tgRegisterPane").style.display = mode === "register" ? "block" : "none";
+      backdrop.querySelector("#tgLoginPane").style.display = mode === "login" ? "block" : "none";
+      statusEl.textContent = "";
+      if (window.google?.accounts?.id) {
+        renderGoogleBtn(true, DEFAULT_CLIENT_ID);
+      }
     };
 
     backdrop.querySelectorAll(".tg-gauth-tab").forEach((btn) => {
-      btn.onclick = () => {
-        mode = btn.dataset.mode;
-        headingEl.textContent = mode === "register" ? "Create Your TaiyariGhar Account" : "Candidate Sign In";
-        backdrop.querySelectorAll(".tg-gauth-tab").forEach((b) => b.classList.toggle("active", b === btn));
-        backdrop.querySelector("#tgManualRegFields").style.display = mode === "register" ? "block" : "none";
-        statusEl.textContent = "";
-        if (window.google?.accounts?.id) {
-          renderGoogleBtn(true, DEFAULT_CLIENT_ID);
-        }
-      };
+      btn.onclick = () => setActiveTab(btn.dataset.mode);
     });
 
     Promise.all([
@@ -313,54 +322,109 @@
       renderGoogleBtn(gsiOk, cfg.google_client_id || DEFAULT_CLIENT_ID);
     });
 
-    backdrop.querySelector("#tgManSendOtpBtn").onclick = async () => {
-      const email = backdrop.querySelector("#tgManEmail").value.trim().toLowerCase();
+    // Register -> Send 6-digit OTP to Gmail
+    backdrop.querySelector("#tgRegSendOtpBtn").onclick = async () => {
+      const name = backdrop.querySelector("#tgRegName").value.trim();
+      const email = backdrop.querySelector("#tgRegEmail").value.trim().toLowerCase();
+      if (!name) {
+        statusEl.className = "tg-gauth-msg";
+        statusEl.textContent = "Please enter your Full Name.";
+        return;
+      }
       if (!email || !email.includes("@")) {
         statusEl.className = "tg-gauth-msg";
         statusEl.textContent = "Please enter a valid Gmail address.";
         return;
       }
       statusEl.className = "tg-gauth-msg ok";
-      statusEl.textContent = "Sending 6-digit OTP to your Gmail...";
+      statusEl.textContent = "Sending OTP...";
       try {
-        await sendGmailOtp(email, mode === "register" ? "Registration Verification" : "Candidate Login");
-        backdrop.querySelector("#tgManOtpRow").style.display = "block";
-        statusEl.textContent = "6-digit OTP sent to " + email + " (check Inbox).";
+        const chk = await fetch(`${WORKER_BASE}/api/auth/check-email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "register", email })
+        }).then(r => r.json());
+        if (!chk.ok && chk.code === "ACCOUNT_EXISTS") {
+          statusEl.className = "tg-gauth-msg";
+          statusEl.textContent = "This Gmail is already registered. Please login.";
+          return;
+        }
+        await sendRegOtpToGmail(email);
+        backdrop.querySelector("#tgRegOtpRow").style.display = "block";
+        statusEl.textContent = "OTP sent to " + email + ".";
       } catch (err) {
         statusEl.className = "tg-gauth-msg";
-        statusEl.textContent = "Error sending OTP: " + err.message;
+        statusEl.textContent = "Could not send OTP: " + err.message;
       }
     };
 
-    backdrop.querySelector("#tgManVerifyBtn").onclick = async () => {
-      const email = backdrop.querySelector("#tgManEmail").value.trim().toLowerCase();
-      const code = backdrop.querySelector("#tgManOtpInput").value.trim();
-      if (!pendingManualOtp || email !== pendingManualEmail || code !== pendingManualOtp || Date.now() > pendingManualExp) {
+    // Register -> Verify OTP & Create Account
+    backdrop.querySelector("#tgRegVerifyBtn").onclick = async () => {
+      const name = backdrop.querySelector("#tgRegName").value.trim();
+      const mobile = backdrop.querySelector("#tgRegMobile").value.trim();
+      const email = backdrop.querySelector("#tgRegEmail").value.trim().toLowerCase();
+      const code = backdrop.querySelector("#tgRegOtpInput").value.trim();
+      if (!pendingRegOtp || email !== pendingRegEmail || code !== pendingRegOtp || Date.now() > pendingRegExp) {
         statusEl.className = "tg-gauth-msg";
-        statusEl.textContent = "Incorrect or expired 6-digit OTP.";
-        return;
-      }
-      const name = backdrop.querySelector("#tgManName")?.value.trim() || "";
-      const mobile = backdrop.querySelector("#tgManMobile")?.value.trim() || "";
-      if (mode === "register" && !name) {
-        statusEl.className = "tg-gauth-msg";
-        statusEl.textContent = "Please enter your full name.";
+        statusEl.textContent = "Invalid or expired OTP.";
         return;
       }
       statusEl.className = "tg-gauth-msg ok";
-      statusEl.textContent = "Verifying account...";
-      const authRes = await fetch(`${WORKER_BASE}/api/auth/email-otp`, {
+      statusEl.textContent = "Creating account...";
+      const res = await fetch(`${WORKER_BASE}/api/auth/email-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, email, name, mobile })
+        body: JSON.stringify({ mode: "register", email, name, mobile })
       }).then(r => r.json());
-
-      if (authRes.ok && authRes.student) {
-        applyStudentSession(authRes.student, Boolean(authRes.is_new_user));
+      if (res.ok && res.student) {
+        applyStudentSession(res.student, true);
         backdrop.remove();
       } else {
         statusEl.className = "tg-gauth-msg";
-        statusEl.textContent = authRes.message || authRes.error || "Unable to complete request.";
+        statusEl.textContent = res.message || res.error || "Registration failed.";
+      }
+    };
+
+    // Login -> Direct Login with Registered Gmail (No OTP)
+    backdrop.querySelector("#tgDirectLoginBtn").onclick = async () => {
+      const email = backdrop.querySelector("#tgDirectLoginEmail").value.trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        statusEl.className = "tg-gauth-msg";
+        statusEl.textContent = "Please enter your registered Gmail address.";
+        return;
+      }
+      statusEl.className = "tg-gauth-msg ok";
+      statusEl.textContent = "Logging in...";
+      const res = await fetch(`${WORKER_BASE}/api/auth/direct-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      }).then(r => r.json());
+      if (res.ok && res.student) {
+        applyStudentSession(res.student, false);
+        backdrop.remove();
+      } else {
+        statusEl.className = "tg-gauth-msg";
+        statusEl.textContent = res.message || res.error || "No account found with this Gmail. Please register first.";
+      }
+    };
+
+    // Login -> Login with Password
+    backdrop.querySelector("#tgPassLoginBtn").onclick = async () => {
+      const idVal = backdrop.querySelector("#tgPassLoginId").value.trim();
+      const pwdVal = backdrop.querySelector("#tgPassLoginPwd").value;
+      if (!idVal || !pwdVal) {
+        statusEl.className = "tg-gauth-msg";
+        statusEl.textContent = "Please enter your login ID and password.";
+        return;
+      }
+      const loginIdField = document.getElementById("loginId");
+      const loginPassField = document.getElementById("loginPass");
+      if (loginIdField) loginIdField.value = idVal;
+      if (loginPassField) loginPassField.value = pwdVal;
+      backdrop.remove();
+      if (typeof window.doLogin === "function") {
+        window.doLogin();
       }
     };
   }
@@ -433,7 +497,6 @@
     getLetterAvatar
   };
 
-  // Bind global showLogin / showRegister immediately so even before module scripts finish, Login/Register clicks work!
   window.showLogin = function () {
     openGoogleFirstModal("login");
   };
