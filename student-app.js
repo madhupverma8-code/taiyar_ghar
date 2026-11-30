@@ -7215,91 +7215,48 @@ window.backToMockTestsView = function () {
 
 
 // =========================================================================
-// FIX V48: FLEXIBLE EXAM CARD MATCHING + PRESERVE ACTIVE PYP/MOCK CARDS
+// FIX V48: KEEP ALL EXAM TYPE CARDS (PYP, FULL LENGTH, MINI MOCK, CHAPTER)
 // =========================================================================
-(function initFlexibleExamCardMatchingV48() {
-  function normCat(v) {
-    return String(v || "").toLowerCase().replace(/\bexams?\b/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+(function initAllExamTypeCardsV48() {
+  const STANDARD_EXAM_TYPE_CARDS = [
+    "Previous Year Paper (PYP)",
+    "Full Length Mock Test",
+    "Mini Mock / Speed Booster",
+    "Chapter / Topic-wise Test"
+  ];
+
+  function ensureStandardExamCardsForCurrentSubCat() {
+    if (!nav || !nav.mainCat || !nav.subCat) return;
+    if (!Array.isArray(allExamCategories)) allExamCategories = [];
+
+    const normMain = String(nav.mainCat).toLowerCase().replace(/\bexams?\b/g, "").trim();
+    const normSub = String(nav.subCat).toLowerCase().trim();
+
+    STANDARD_EXAM_TYPE_CARDS.forEach((cardTitle) => {
+      const exists = allExamCategories.some((c) => {
+        if (!c || !c.mainCat || !c.subCat || !c.examName) return false;
+        const cMain = String(c.mainCat).toLowerCase().replace(/\bexams?\b/g, "").trim();
+        const cSub = String(c.subCat).toLowerCase().trim();
+        return cMain === normMain && cSub === normSub && String(c.examName).trim().toLowerCase() === cardTitle.toLowerCase();
+      });
+      if (!exists) {
+        allExamCategories.push({
+          mainCat: nav.mainCat,
+          subCat: nav.subCat,
+          examName: cardTitle
+        });
+      }
+    });
   }
 
-  function matchExamCardType(tExamRaw, targetExamRaw, testTitleRaw) {
-    const tExam = String(tExamRaw || "").trim().toLowerCase();
-    const target = String(targetExamRaw || "").trim().toLowerCase();
-    const title = String(testTitleRaw || "").trim().toLowerCase();
-    if (!target || target === "all tests") return true;
-    if (tExam === target) return true;
-    if (tExam && (tExam.includes(target) || target.includes(tExam))) return true;
-
-    const combined = `${tExam} ${title}`;
-    if (target.includes("previous") || target.includes("pyp")) {
-      return combined.includes("previous") || combined.includes("pyp") || combined.includes("memory");
-    }
-    if (target.includes("mini") || target.includes("speed")) {
-      return combined.includes("mini") || combined.includes("speed");
-    }
-    if (target.includes("sectional") || target.includes("subject")) {
-      return combined.includes("sectional") || combined.includes("subject");
-    }
-    if (target.includes("chapter") || target.includes("topic")) {
-      return combined.includes("chapter") || combined.includes("topic");
-    }
-    if (target.includes("full")) {
-      return combined.includes("full");
-    }
-    return false;
+  const prevLoadSubV48 = window.loadTestsForSubCat;
+  if (typeof prevLoadSubV48 === "function") {
+    window.loadTestsForSubCat = function (subCat, pillElement, fromUrl) {
+      if (nav && nav.mainCat && subCat) {
+        nav.subCat = subCat;
+        ensureStandardExamCardsForCurrentSubCat();
+      }
+      return prevLoadSubV48.apply(this, arguments);
+    };
   }
-
-  window.loadTestsForExamName = function (examName, cardElement) {
-    document.querySelectorAll("#examNamePills .exam-name-card").forEach(p => p.classList.remove("active"));
-    if (cardElement) cardElement.classList.add("active");
-
-    nav.examName = examName;
-    const normMain = normCat(nav.mainCat);
-    const normSub = normCat(nav.subCat);
-
-    const filteredTests = (allTests || []).filter(t => {
-      if (!t) return false;
-      const tMain = normCat(t.mainCat);
-      const tSub = normCat(t.subCat);
-      const mainOk = !normMain || tMain === normMain || tMain.includes(normMain) || normMain.includes(tMain);
-      const subOk = !normSub || tSub === normSub || tSub.includes(normSub) || normSub.includes(tSub);
-      if (!mainOk || !subOk) return false;
-      return matchExamCardType(t.examName, examName, t.testName || t.title);
-    });
-
-    window._tgCurrentCardTests = filteredTests;
-    window._tgActiveYearFilter = "ALL";
-
-    const yearCounts = {};
-    filteredTests.forEach(t => {
-      const m = String(t.paperYear || t.testName || t.title || "").match(/\b(19\d{2}|20\d{2})\b/);
-      const y = m ? m[1] : "";
-      if (y) yearCounts[y] = (yearCounts[y] || 0) + 1;
-    });
-    const years = Object.keys(yearCounts).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-
-    renderTestList(filteredTests, false);
-    const listContainer = document.getElementById("testListContainer");
-    if (!listContainer) return;
-
-    if (years.length >= 1) {
-      const yearBarHtml = `
-        <div id="tgYearCardsRow" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
-          <div class="tg-year-pill-card" onclick="selectPaperYearCard('ALL', this)"
-               style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #4F46E5; background:#EEF2FF; color:#3730A3; font-weight:800; font-size:13px;">
-            📁 All Years (${filteredTests.length})
-          </div>
-          ${years.map(y => {
-            const safeY = String(y).replace(/'/g, "\'");
-            return `
-            <div class="tg-year-pill-card" onclick="selectPaperYearCard('${safeY}', this)"
-                 style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #CBD5E1; background:#FFFFFF; color:#1E1B4B; font-weight:800; font-size:13px;">
-              📅 ${y} <span style="font-weight:600; color:#64748B; font-size:11.5px;">(${yearCounts[y]})</span>
-            </div>`;
-          }).join("")}
-        </div>
-      `;
-      listContainer.innerHTML = yearBarHtml + listContainer.innerHTML;
-    }
-  };
 })();
