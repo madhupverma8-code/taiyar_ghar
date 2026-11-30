@@ -3911,3 +3911,132 @@ window.exportAllDataExcel = async function (type) {
 
   setTimeout(mountPaperYearInputInTab3, 450);
 })();
+
+
+// =========================================================================
+// FIX V41: UNIFIED DIRECT METADATA BUILDER FOR MOCK / LIVE / PYP TESTS
+// =========================================================================
+(function initUnifiedTestPublisherV41() {
+  const adminApi = () => window.TG_ADMIN_API;
+
+  window.createTestFromExcel = async function () {
+    const title = (document.getElementById("tTitle")?.value || "").trim();
+    const cat = (document.getElementById("tCat")?.value || "").trim();
+    const subCat = (document.getElementById("tSubCat")?.value || "").trim() || cat;
+    const isLive = document.getElementById("tType")?.value === "live";
+    const isFree = document.getElementById("tFree")?.value === "true";
+    let duration = Number(document.getElementById("tDuration")?.value) || 60;
+    const posMark = Number(document.getElementById("tPos")?.value) || 1;
+    const negMark = Number(document.getElementById("tNeg")?.value) || 0;
+    const liveEndTime = document.getElementById("tLiveEnd")?.value || "";
+    const overallCutoffRaw = (document.getElementById("tOverallCutoff")?.value || "").trim();
+    const overallCutoff = overallCutoffRaw !== "" ? Number(overallCutoffRaw) : null;
+    const examTypeName = (document.getElementById("tExamTypeName")?.value || "").trim();
+    const paperYear = (document.getElementById("tPaperYear")?.value || "").trim();
+    const fileInput = document.getElementById("tFile");
+    const msg = document.getElementById("tUploadMsg");
+
+    const sectionalMode = Boolean(document.getElementById("tSectionalModeChk")?.checked);
+    const sectionalConfig = [];
+    if (sectionalMode) {
+      document.querySelectorAll(".tg-sec-cfg-row").forEach((r) => {
+        const sName = r.querySelector(".sec-name")?.value.trim();
+        const sMins = Number(r.querySelector(".sec-mins")?.value) || 15;
+        const sCut = Number(r.querySelector(".sec-cutoff")?.value) || 0;
+        if (sName) sectionalConfig.push({ name: sName, minutes: sMins, cutoff: sCut });
+      });
+      if (!sectionalConfig.length) {
+        alert("Sectional Mode ON hai — kam se kam 1 section ka naam aur time daalein.");
+        return;
+      }
+      duration = sectionalConfig.reduce((acc, s) => acc + s.minutes, 0);
+      if (document.getElementById("tDuration")) document.getElementById("tDuration").value = duration;
+    }
+
+    if (!title || !cat || !fileInput || !fileInput.files.length) {
+      alert("Title, Category, and Excel file are required.");
+      return;
+    }
+    if (!adminApi()) {
+      alert("TG_ADMIN_API not loaded.");
+      return;
+    }
+
+    if (msg) {
+      msg.style.color = "#1d4ed8";
+      msg.innerText = "Uploading Mock/Live Test to Cloudflare D1...";
+    }
+
+    try {
+      const data = await fileInput.files[0].arrayBuffer();
+      const wb = XLSX.read(data);
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      const questions = rows.map((r, i) => ({
+        qId: "Q" + (i + 1),
+        section: String(r.Section || r.Subject || (sectionalConfig[0]?.name || "General")).trim(),
+        subject: String(r.Section || r.Subject || (sectionalConfig[0]?.name || "General")).trim(),
+        difficulty: String(r.Difficulty || r.Level || "Medium").trim(),
+        question: r.Question || r.QuestionHi || "",
+        questionHi: r.QuestionHi || r.Question || "",
+        options: [r.OptionA || "", r.OptionB || "", r.OptionC || "", r.OptionD || ""],
+        optionsHi: [r.OptionAHi || r.OptionA || "", r.OptionBHi || r.OptionB || "", r.OptionCHi || r.OptionC || "", r.OptionDHi || r.OptionD || ""],
+        correctAnswer: ({ A: 0, B: 1, C: 2, D: 3 }[String(r.CorrectOption || "A").trim().toUpperCase()]) ?? 0,
+        explanation: r.Explanation || "",
+        explanationHi: r.ExplanationHi || r.Explanation || ""
+      }));
+
+      const testId = "test_" + Date.now();
+      const totalMarks = Number((questions.length * posMark).toFixed(2));
+      const metaHeader = JSON.stringify({
+        subCat,
+        examTypeName,
+        examName: examTypeName,
+        paperYear,
+        isLive,
+        liveEndTime,
+        posMark,
+        overallCutoff,
+        sectionalMode,
+        sectionalConfig,
+        qCount: questions.length
+      });
+
+      const resp = await adminApi().saveMockTest({
+        test_id: testId,
+        category: cat,
+        title_en: title,
+        title_hi: metaHeader,
+        duration_mins: duration,
+        total_marks: totalMarks,
+        negative_marking: negMark,
+        is_paid: isFree ? 0 : 1,
+        sub_cat: subCat,
+        exam_type_name: examTypeName,
+        paper_year: paperYear,
+        overall_cutoff: overallCutoff,
+        is_live: isLive,
+        live_end_time: liveEndTime,
+        pos_mark: posMark,
+        sectional_mode: sectionalMode,
+        sectional_config: sectionalConfig,
+        questions
+      });
+
+      if (!resp || !resp.ok) {
+        throw new Error((resp && resp.error) || "Cloudflare D1 save failed");
+      }
+
+      if (msg) {
+        msg.style.color = "#166534";
+        msg.innerText = `✅ Cloudflare D1 में Test Published (${questions.length} Qs${examTypeName ? " • " + examTypeName : ""}${paperYear ? " • " + paperYear : ""})!`;
+      }
+      fileInput.value = "";
+      await loadTestsData();
+    } catch (err) {
+      if (msg) {
+        msg.style.color = "#dc2626";
+        msg.innerText = "Error: " + (err.message || err);
+      }
+    }
+  };
+})();

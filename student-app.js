@@ -2531,6 +2531,11 @@ window.loadTestsForSubCat = function(subCat, pillElement, fromUrl = false) {
     const examNameContainer = document.getElementById('examNamePills');
     examNameContainer.innerHTML = "";
 
+    const hasUnassignedTests = filteredTests.some(t => !String(t.examName || "").trim());
+    if (hasUnassignedTests && !uniqueExamNames.some(n => String(n).toLowerCase() === "all tests")) {
+        uniqueExamNames.push("All Tests");
+    }
+
     if(uniqueExamNames.length > 0) {
         uniqueExamNames.forEach(ename => {
             let icon = '📝';
@@ -2566,7 +2571,15 @@ window.loadTestsForExamName = function(examName, cardElement) {
     let normalizedMain = nav.mainCat.toLowerCase().replace("exams", "").trim();
     let normalizedSub = nav.subCat.toLowerCase().trim();
 
-    const filteredTests = allTests.filter(t => t.mainCat && t.subCat && t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain && t.subCat.toLowerCase().trim() === normalizedSub && String(t.examName || "").trim().toLowerCase() === String(examName || "").trim().toLowerCase());
+    const filteredTests = allTests.filter(t => {
+        if (!t.mainCat || !t.subCat) return false;
+        if (t.mainCat.toLowerCase().replace("exams", "").trim() !== normalizedMain) return false;
+        if (t.subCat.toLowerCase().trim() !== normalizedSub) return false;
+        const tExam = String(t.examName || "").trim().toLowerCase();
+        const targetExam = String(examName || "").trim().toLowerCase();
+        if (targetExam === "all tests") return true;
+        return tExam === targetExam;
+    });
     renderTestList(filteredTests, false);
 };
 
@@ -6863,4 +6876,154 @@ window.backToMockTestsView = function () {
       }
     };
   }
+})();
+
+
+// =========================================================================
+// FIX V41: LIVE RE-RENDER OF SUB-CATEGORY CARDS + NON-DESTRUCTIVE YEAR TABS
+// =========================================================================
+(function initLiveSubCatAndYearCardsV41() {
+  function inferYearTagV41(t) {
+    if (!t) return "";
+    if (t.paperYear && String(t.paperYear).trim()) return String(t.paperYear).trim();
+    const m = String(t.testName || t.title || "").match(/\b(19\d{2}|20\d{2})\b/);
+    return m ? m[1] : "";
+  }
+
+  window.selectPaperYearCard = function (yearKey, cardEl) {
+    window._tgActiveYearFilter = yearKey;
+    document.querySelectorAll(".tg-year-pill-card").forEach(el => {
+      el.style.borderColor = "#CBD5E1";
+      el.style.background = "#FFFFFF";
+      el.style.color = "#1E1B4B";
+    });
+    if (cardEl) {
+      cardEl.style.borderColor = "#4F46E5";
+      cardEl.style.background = "#EEF2FF";
+      cardEl.style.color = "#3730A3";
+    }
+    const pool = window._tgCurrentCardTests || [];
+    const matched = (yearKey === "ALL")
+      ? pool
+      : pool.filter(t => inferYearTagV41(t).toLowerCase() === String(yearKey).toLowerCase());
+
+    const rowEl = document.getElementById("tgYearCardsRow");
+    const savedBarHtml = rowEl ? rowEl.outerHTML : "";
+    renderTestList(matched, false);
+    const listContainer = document.getElementById("testListContainer");
+    if (listContainer && savedBarHtml) {
+      listContainer.innerHTML = savedBarHtml + listContainer.innerHTML;
+    }
+  };
+
+  window.loadTestsForExamName = function (examName, cardElement) {
+    document.querySelectorAll("#examNamePills .exam-name-card").forEach(p => p.classList.remove("active"));
+    if (cardElement) cardElement.classList.add("active");
+
+    nav.examName = examName;
+    const normalizedMain = String(nav.mainCat || "").toLowerCase().replace("exams", "").trim();
+    const normalizedSub = String(nav.subCat || "").toLowerCase().trim();
+
+    const filteredTests = allTests.filter(t => {
+      if (!t.mainCat || !t.subCat) return false;
+      if (t.mainCat.toLowerCase().replace("exams", "").trim() !== normalizedMain) return false;
+      if (t.subCat.toLowerCase().trim() !== normalizedSub) return false;
+      const tExam = String(t.examName || "").trim().toLowerCase();
+      const targetExam = String(examName || "").trim().toLowerCase();
+      if (targetExam === "all tests") return true;
+      return tExam === targetExam;
+    });
+
+    window._tgCurrentCardTests = filteredTests;
+    window._tgActiveYearFilter = "ALL";
+
+    const yearCounts = {};
+    filteredTests.forEach(t => {
+      const y = inferYearTagV41(t);
+      if (y) yearCounts[y] = (yearCounts[y] || 0) + 1;
+    });
+    const years = Object.keys(yearCounts).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+    renderTestList(filteredTests, false);
+    const listContainer = document.getElementById("testListContainer");
+    if (!listContainer) return;
+
+    if (years.length >= 1) {
+      const yearBarHtml = `
+        <div id="tgYearCardsRow" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+          <div class="tg-year-pill-card" onclick="selectPaperYearCard('ALL', this)"
+               style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #4F46E5; background:#EEF2FF; color:#3730A3; font-weight:800; font-size:13px;">
+            📁 All Years (${filteredTests.length})
+          </div>
+          ${years.map(y => {
+            const safeY = String(y).replace(/'/g, "\'");
+            return `
+            <div class="tg-year-pill-card" onclick="selectPaperYearCard('${safeY}', this)"
+                 style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #CBD5E1; background:#FFFFFF; color:#1E1B4B; font-weight:800; font-size:13px;">
+              📅 ${y} <span style="font-weight:600; color:#64748B; font-size:11.5px;">(${yearCounts[y]})</span>
+            </div>`;
+          }).join("")}
+        </div>
+      `;
+      listContainer.innerHTML = yearBarHtml + listContainer.innerHTML;
+    }
+  };
+
+  // Re-sync open sub-category screen once D1 tests arrive so no card ever goes missing
+  async function refreshD1TestsAndActiveSubCat() {
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const res = await fetch(base + "/api/tests").then(r => r.json());
+      if (res && res.ok && Array.isArray(res.tests)) {
+        const existingMap = new Map(allTests.map(t => [String(t.testId || t.id), t]));
+        res.tests.forEach(row => {
+          let extra = {};
+          try { extra = JSON.parse(row.title_hi || "{}"); } catch {}
+          const posMark = Number(extra.posMark || 1);
+          const negMark = Number(row.negative_marking || 0);
+          const parsedObj = {
+            id: row.test_id,
+            testId: row.test_id,
+            source: "d1",
+            testName: row.title_en || row.test_id,
+            examName: String(extra.examTypeName || extra.examName || "").trim(),
+            mainCat: row.category || "General",
+            subCat: extra.subCat || row.category || "General",
+            isLive: extra.isLive ? "Yes" : "No",
+            liveEnd: extra.liveEndTime || "",
+            liveReleaseTime: extra.liveEndTime || "",
+            isFree: Number(row.is_paid) === 0 ? "Yes" : "No",
+            paperYear: String(extra.paperYear || extra.yearTag || "").trim(),
+            duration: Number(row.duration_mins || 60),
+            marks: Number(row.total_marks || 100),
+            positiveMark: posMark,
+            negativeMark: negMark,
+            overallCutoff: (extra.overallCutoff !== undefined && extra.overallCutoff !== null) ? Number(extra.overallCutoff) : null,
+            sectionalMode: Boolean(extra.sectionalMode),
+            sectionalConfig: Array.isArray(extra.sectionalConfig) ? extra.sectionalConfig : [],
+            hasNegative: negMark > 0 ? "Yes" : "No",
+            language: "Both"
+          };
+          if (existingMap.has(String(row.test_id))) {
+            Object.assign(existingMap.get(String(row.test_id)), parsedObj);
+          } else {
+            allTests.unshift(parsedObj);
+          }
+        });
+
+        if (currentScreen === "subCatScreen" && nav && nav.subCat) {
+          const activePill = document.querySelector("#subCatPills .sub-cat-pill.active");
+          const prevExamName = nav.examName;
+          loadTestsForSubCat(nav.subCat, activePill, true);
+          if (prevExamName) {
+            const matchingCard = Array.from(document.querySelectorAll("#examNamePills .exam-name-card"))
+              .find(c => c.innerText.trim().toLowerCase().includes(prevExamName.toLowerCase()));
+            if (matchingCard) loadTestsForExamName(prevExamName, matchingCard);
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  setTimeout(refreshD1TestsAndActiveSubCat, 900);
 })();
