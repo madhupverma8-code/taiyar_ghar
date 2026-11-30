@@ -7150,6 +7150,7 @@ window.backToMockTestsView = function () {
   // 2. Override showLogin & showRegister to launch 1-click Google popup first
   //    (if user clicks X / dismisses, fallback modal opens with Google + Gmail 6-digit OTP)
   const legacyShowLogin = window.showLogin;
+  window._tgLegacyShowLogin = function () { showScreen('loginScreen'); };
   window.showLogin = function () {
     if (window.TaiyariGharAuth && typeof window.TaiyariGharAuth.openGoogleFirstModal === "function") {
       window.TaiyariGharAuth.openGoogleFirstModal("login");
