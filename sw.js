@@ -1,4 +1,4 @@
-const CACHE_NAME = "taiyarighar-cache-v46";
+const CACHE_NAME = "taiyarighar-cache-v47";
 const STATIC_ASSETS = ["/", "/index.html", "/style.css", "/student-style.css", "/logo.png"];
 
 self.addEventListener("install", (event) => {

@@ -156,28 +156,36 @@ async function tgEnsureExtendedTables(env) {
       updated_at TEXT DEFAULT (datetime('now'))
     )`)
   ]);
-  const alterCols = [
-    "ALTER TABLE students ADD COLUMN login_id TEXT",
-    "ALTER TABLE students ADD COLUMN name TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN email TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN mobile TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN password_hash TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN is_paid INTEGER DEFAULT 0",
-    "ALTER TABLE students ADD COLUMN plan_name TEXT DEFAULT 'FREE'",
-    "ALTER TABLE students ADD COLUMN expiry_date TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN device1 TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN device2 TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN active_session_token TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN referral_code TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN target_exam TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN city_state TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN auth_provider TEXT DEFAULT 'manual'",
-    "ALTER TABLE students ADD COLUMN google_sub TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN avatar_letter TEXT DEFAULT ''",
-    "ALTER TABLE students ADD COLUMN profile_completion INTEGER DEFAULT 40"
+  const infoRes = await env.DB.prepare("PRAGMA table_info(students)").all().catch(() => ({ results: [] }));
+  const existingCols = new Set((infoRes.results || []).map((r) => String(r.name || "").toLowerCase()));
+  const requiredCols = [
+    ["login_id", "TEXT"],
+    ["name", "TEXT DEFAULT ''"],
+    ["email", "TEXT DEFAULT ''"],
+    ["mobile", "TEXT DEFAULT ''"],
+    ["password_hash", "TEXT DEFAULT ''"],
+    ["is_paid", "INTEGER DEFAULT 0"],
+    ["plan_name", "TEXT DEFAULT 'FREE'"],
+    ["expiry_date", "TEXT DEFAULT ''"],
+    ["device1", "TEXT DEFAULT ''"],
+    ["device2", "TEXT DEFAULT ''"],
+    ["active_session_token", "TEXT DEFAULT ''"],
+    ["referral_code", "TEXT DEFAULT ''"],
+    ["target_exam", "TEXT DEFAULT ''"],
+    ["city_state", "TEXT DEFAULT ''"],
+    ["auth_provider", "TEXT DEFAULT 'manual'"],
+    ["google_sub", "TEXT DEFAULT ''"],
+    ["avatar_letter", "TEXT DEFAULT ''"],
+    ["profile_completion", "INTEGER DEFAULT 40"]
   ];
-  for (const sql of alterCols) {
-    try { await env.DB.prepare(sql).run(); } catch {}
+  for (const [colName, colDef] of requiredCols) {
+    if (!existingCols.has(colName.toLowerCase())) {
+      try {
+        await env.DB.prepare(`ALTER TABLE students ADD COLUMN ${colName} ${colDef}`).run();
+      } catch (e) {
+        console.warn("Failed adding column", colName, e.message);
+      }
+    }
   }
 }
 
