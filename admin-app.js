@@ -3845,3 +3845,69 @@ window.exportAllDataExcel = async function (type) {
     }
   };
 })();
+
+
+// =========================================================================
+// FIX V40: OPTIONAL YEAR / FOLDER TAG FOR ALL EXAMS (RAILWAY, SSC, BANK, ETC.)
+// =========================================================================
+(function initOptionalPaperYearTagAllExams() {
+  function mountPaperYearInputInTab3() {
+    const tabTests = document.getElementById("tab-tests");
+    if (!tabTests || document.getElementById("tPaperYear")) return;
+    const typeCardEl = document.getElementById("tExamTypeName") || document.getElementById("tSubCat");
+    const row = typeCardEl ? typeCardEl.closest(".form-row") : null;
+    if (!row) return;
+
+    const col = document.createElement("div");
+    col.innerHTML = `
+      <label>Year / Folder Tag (Optional — Any Exam)</label>
+      <input type="text" id="tPaperYear" placeholder="e.g. 2025, 2024, 2023 (or blank)" />
+    `;
+    row.appendChild(col);
+  }
+
+  const origCreateTestV40 = window.createTestFromExcel;
+  if (typeof origCreateTestV40 === "function") {
+    window.createTestFromExcel = async function () {
+      const yearTag = (document.getElementById("tPaperYear")?.value || "").trim();
+      const adminApi = window.TG_ADMIN_API;
+
+      if (yearTag && adminApi && typeof adminApi.saveMockTest === "function") {
+        const prevSave = adminApi.saveMockTest;
+        adminApi.saveMockTest = async function (payload) {
+          payload.paper_year = yearTag;
+          try {
+            const parsed = JSON.parse(payload.title_hi || "{}");
+            parsed.paperYear = yearTag;
+            payload.title_hi = JSON.stringify(parsed);
+          } catch {}
+          try {
+            return await prevSave.call(this, payload);
+          } finally {
+            adminApi.saveMockTest = prevSave;
+          }
+        };
+      }
+
+      const origSetDocV40 = window.setDoc;
+      if (yearTag && typeof origSetDocV40 === "function") {
+        window.setDoc = function (ref, data, opts) {
+          if (ref && ref.path && ref.path.startsWith("tests/") && data && typeof data === "object" && !data.paperYear) {
+            data.paperYear = yearTag;
+          }
+          return origSetDocV40.apply(this, arguments);
+        };
+      }
+
+      try {
+        return await origCreateTestV40.apply(this, arguments);
+      } finally {
+        if (yearTag && origSetDocV40) {
+          window.setDoc = origSetDocV40;
+        }
+      }
+    };
+  }
+
+  setTimeout(mountPaperYearInputInTab3, 450);
+})();

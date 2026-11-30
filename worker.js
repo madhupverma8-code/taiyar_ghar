@@ -468,6 +468,7 @@ export default {
           overallCutoff: body.overall_cutoff !== undefined && body.overall_cutoff !== null && body.overall_cutoff !== "" ? Number(body.overall_cutoff) : null,
           sectionalMode: Boolean(body.sectional_mode),
           sectionalConfig: Array.isArray(body.sectional_config) ? body.sectional_config : [],
+          paperYear: String(body.paper_year || body.paperYear || "").trim(),
           questionCount: Array.isArray(body.questions) ? body.questions.length : 0,
           questions: Array.isArray(body.questions) ? body.questions : []
         };

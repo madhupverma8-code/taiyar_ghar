@@ -4572,6 +4572,7 @@ Abhi join karein: ${link}`;
           liveEnd: extra.liveEndTime || "",
           liveReleaseTime: extra.liveEndTime || "",
           isFree: Number(row.is_paid) === 0 ? "Yes" : "No",
+          paperYear: String(extra.paperYear || extra.yearTag || "").trim(),
           duration: Number(row.duration_mins || 60),
           marks: Number(row.total_marks || 100),
           positiveMark: posMark,
@@ -6651,6 +6652,7 @@ window.backToMockTestsView = function () {
           liveEnd: extra.liveEndTime || "",
           liveReleaseTime: extra.liveEndTime || "",
           isFree: Number(row.is_paid) === 0 ? "Yes" : "No",
+          paperYear: String(extra.paperYear || extra.yearTag || "").trim(),
           duration: Number(row.duration_mins || 60),
           marks: Number(row.total_marks || 100),
           positiveMark: posMark,
@@ -6771,6 +6773,94 @@ window.backToMockTestsView = function () {
           filterCA(tabType, activeTab || document.querySelector(".ca-tab"));
         }
       } catch (e) {}
+    };
+  }
+})();
+
+
+// =========================================================================
+// FIX V40: COMPACT YEAR / FOLDER CARDS INSIDE ANY EXAM TEST TYPE CARD
+// =========================================================================
+(function initYearCardsInsideExamTypeCards() {
+  window._tgActiveYearFilter = "ALL";
+  window._tgCurrentCardTests = [];
+
+  function inferYearTagFromTest(t) {
+    if (!t) return "";
+    if (t.paperYear && String(t.paperYear).trim()) return String(t.paperYear).trim();
+    const m = String(t.testName || t.title || "").match(/\b(19\d{2}|20\d{2})\b/);
+    return m ? m[1] : "";
+  }
+
+  window.selectPaperYearCard = function (yearKey, cardEl) {
+    window._tgActiveYearFilter = yearKey;
+    document.querySelectorAll(".tg-year-pill-card").forEach(el => {
+      el.style.borderColor = "#CBD5E1";
+      el.style.background = "#FFFFFF";
+      el.style.color = "#1E1B4B";
+    });
+    if (cardEl) {
+      cardEl.style.borderColor = "#4F46E5";
+      cardEl.style.background = "#EEF2FF";
+      cardEl.style.color = "#3730A3";
+    }
+    const pool = window._tgCurrentCardTests || [];
+    if (yearKey === "ALL") {
+      renderTestList(pool, false);
+      return;
+    }
+    const matched = pool.filter(t => inferYearTagFromTest(t).toLowerCase() === String(yearKey).toLowerCase());
+    renderTestList(matched, false);
+  };
+
+  const origLoadForExam = window.loadTestsForExamName;
+  if (typeof origLoadForExam === "function") {
+    window.loadTestsForExamName = function (examName, cardElement) {
+      origLoadForExam.apply(this, arguments);
+      window._tgActiveYearFilter = "ALL";
+
+      let normalizedMain = String(nav.mainCat || "").toLowerCase().replace("exams", "").trim();
+      let normalizedSub = String(nav.subCat || "").toLowerCase().trim();
+      const cardTests = allTests.filter(t =>
+        t.mainCat && t.subCat &&
+        t.mainCat.toLowerCase().replace("exams", "").trim() === normalizedMain &&
+        t.subCat.toLowerCase().trim() === normalizedSub &&
+        String(t.examName || "").trim().toLowerCase() === String(examName || "").trim().toLowerCase()
+      );
+      window._tgCurrentCardTests = cardTests;
+
+      // Collect distinct non-empty year/folder tags in descending order (e.g. 2025, 2024, 2023...)
+      const yearCounts = {};
+      cardTests.forEach(t => {
+        const y = inferYearTagFromTest(t);
+        if (y) yearCounts[y] = (yearCounts[y] || 0) + 1;
+      });
+      const years = Object.keys(yearCounts).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+      const listContainer = document.getElementById("testListContainer");
+      if (!listContainer) return;
+
+      if (years.length >= 2 || (years.length === 1 && cardTests.length > years[0])) {
+        const yearBarHtml = `
+          <div id="tgYearCardsRow" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+            <div class="tg-year-pill-card" onclick="selectPaperYearCard('ALL', this)"
+                 style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #4F46E5; background:#EEF2FF; color:#3730A3; font-weight:800; font-size:13px;">
+              📁 All Years (${cardTests.length})
+            </div>
+            ${years.map(y => {
+              const safeY = String(y).replace(/'/g, "\'");
+              return `
+              <div class="tg-year-pill-card" onclick="selectPaperYearCard('${safeY}', this)"
+                   style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #CBD5E1; background:#FFFFFF; color:#1E1B4B; font-weight:800; font-size:13px;">
+                📅 ${y} <span style="font-weight:600; color:#64748B; font-size:11.5px;">(${yearCounts[y]})</span>
+              </div>`;
+            }).join("")}
+          </div>
+          <div id="tgYearFilteredTestsSlot"></div>
+        `;
+        const oldHtml = listContainer.innerHTML;
+        listContainer.innerHTML = yearBarHtml + `<div id="tgYearDefaultTestsWrap">${oldHtml}</div>`;
+      }
     };
   }
 })();
