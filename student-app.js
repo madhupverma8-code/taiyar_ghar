@@ -7260,3 +7260,171 @@ window.backToMockTestsView = function () {
     };
   }
 })();
+
+
+// =========================================================================
+// FIX V49: D1-FIRST TEST SYNC + SMART CARD & CATEGORY MATCHING (ZERO MISSING TESTS)
+// =========================================================================
+(function initUnifiedD1TestSyncV49() {
+  function normCatStr(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/\bexams?\b/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function normSubStr(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function inferCardTitle(t) {
+    const explicit = String(t.examName || "").trim();
+    if (explicit) return explicit;
+    const s = String(t.testName || t.title || "").toLowerCase();
+    if (s.includes("previous year") || s.includes("pyp") || s.includes("memory based")) return "Previous Year Paper (PYP)";
+    if (s.includes("mini") || s.includes("speed booster") || s.includes("speed test")) return "Mini Mock / Speed Booster";
+    if (s.includes("sectional") || s.includes("subject test") || s.includes("subject-wise")) return "Sectional / Subject Test";
+    if (s.includes("chapter") || s.includes("topic")) return "Chapter / Topic-wise Test";
+    if (s.includes("full") || s.includes("mock")) return "Full Length Mock Test";
+    return "Full Length Mock Test";
+  }
+
+  function cardMatchesTarget(testObj, targetCardName) {
+    const target = String(targetCardName || "").trim().toLowerCase();
+    if (!target || target === "all tests") return true;
+    const inferred = inferCardTitle(testObj).toLowerCase();
+    if (inferred === target) return true;
+    if ((target.includes("previous") || target.includes("pyp")) && (inferred.includes("previous") || inferred.includes("pyp"))) return true;
+    if (target.includes("full") && inferred.includes("full")) return true;
+    if ((target.includes("mini") || target.includes("speed")) && (inferred.includes("mini") || inferred.includes("speed"))) return true;
+    if ((target.includes("chapter") || target.includes("topic")) && (inferred.includes("chapter") || inferred.includes("topic"))) return true;
+    if ((target.includes("sectional") || target.includes("subject")) && (inferred.includes("sectional") || inferred.includes("subject"))) return true;
+    return false;
+  }
+
+  async function pullFreshD1TestsNow() {
+    try {
+      const base = (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+      const res = await fetch(base + "/api/tests?_t=" + Date.now()).then(r => r.json());
+      if (!res || !res.ok || !Array.isArray(res.tests)) return;
+      if (!Array.isArray(allTests)) allTests = [];
+
+      const byId = new Map(allTests.map(t => [String(t.testId || t.id), t]));
+      res.tests.forEach(row => {
+        let extra = {};
+        try { extra = JSON.parse(row.title_hi || "{}"); } catch {}
+        const posMark = Number(extra.posMark || 1);
+        const negMark = Number(row.negative_marking || 0);
+        const parsed = {
+          id: row.test_id,
+          testId: row.test_id,
+          source: "d1",
+          testName: row.title_en || row.test_id,
+          examName: String(extra.examTypeName || extra.examName || "").trim(),
+          mainCat: String(row.category || "General").trim(),
+          subCat: String(extra.subCat || row.category || "General").trim(),
+          isLive: extra.isLive ? "Yes" : "No",
+          liveEnd: extra.liveEndTime || "",
+          liveReleaseTime: extra.liveEndTime || "",
+          isFree: Number(row.is_paid) === 0 ? "Yes" : "No",
+          paperYear: String(extra.paperYear || extra.yearTag || "").trim(),
+          duration: Number(row.duration_mins || 60),
+          marks: Number(row.total_marks || 100),
+          positiveMark: posMark,
+          negativeMark: negMark,
+          overallCutoff: (extra.overallCutoff !== undefined && extra.overallCutoff !== null) ? Number(extra.overallCutoff) : null,
+          sectionalMode: Boolean(extra.sectionalMode),
+          sectionalConfig: Array.isArray(extra.sectionalConfig) ? extra.sectionalConfig : [],
+          hasNegative: negMark > 0 ? "Yes" : "No",
+          language: "Both"
+        };
+        parsed.examName = inferCardTitle(parsed);
+        if (byId.has(String(row.test_id))) {
+          Object.assign(byId.get(String(row.test_id)), parsed);
+        } else {
+          allTests.unshift(parsed);
+        }
+      });
+
+      // Ensure every D1 test's subCat is registered in allExamCategories
+      if (!Array.isArray(allExamCategories)) allExamCategories = [];
+      allTests.forEach(t => {
+        if (!t.mainCat || !t.subCat) return;
+        const exists = allExamCategories.some(c =>
+          normCatStr(c.mainCat || c.name) === normCatStr(t.mainCat) &&
+          normSubStr(c.subCat) === normSubStr(t.subCat) &&
+          String(c.examName || "").toLowerCase() === String(t.examName || "").toLowerCase()
+        );
+        if (!exists) {
+          allExamCategories.push({
+            mainCat: t.mainCat,
+            subCat: t.subCat,
+            examName: inferCardTitle(t)
+          });
+        }
+      });
+    } catch (e) {
+      console.warn("D1 sync v49 warning:", e);
+    }
+  }
+
+  const prevOpenCategory = window.openCategory;
+  window.openCategory = async function (mainCat, fromUrl) {
+    await pullFreshD1TestsNow();
+    return prevOpenCategory.apply(this, arguments);
+  };
+
+  window.loadTestsForExamName = function (examName, cardElement) {
+    document.querySelectorAll("#examNamePills .exam-name-card").forEach(p => p.classList.remove("active"));
+    if (cardElement) cardElement.classList.add("active");
+
+    nav.examName = examName;
+    const targetMain = normCatStr(nav.mainCat);
+    const targetSub = normSubStr(nav.subCat);
+
+    const filteredTests = (allTests || []).filter(t => {
+      if (!t.mainCat || !t.subCat) return false;
+      if (normCatStr(t.mainCat) !== targetMain) return false;
+      if (normSubStr(t.subCat) !== targetSub) return false;
+      return cardMatchesTarget(t, examName);
+    });
+
+    window._tgCurrentCardTests = filteredTests;
+    window._tgActiveYearFilter = "ALL";
+
+    const yearCounts = {};
+    filteredTests.forEach(t => {
+      const y = (t.paperYear && String(t.paperYear).trim())
+        ? String(t.paperYear).trim()
+        : ((String(t.testName || "").match(/\b(19\d{2}|20\d{2})\b/) || [])[1] || "");
+      if (y) yearCounts[y] = (yearCounts[y] || 0) + 1;
+    });
+    const years = Object.keys(yearCounts).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+    renderTestList(filteredTests, false);
+    const listContainer = document.getElementById("testListContainer");
+    if (listContainer && years.length >= 1) {
+      const yearBarHtml = `
+        <div id="tgYearCardsRow" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+          <div class="tg-year-pill-card" onclick="selectPaperYearCard('ALL', this)"
+               style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #4F46E5; background:#EEF2FF; color:#3730A3; font-weight:800; font-size:13px;">
+            📁 All Years (${filteredTests.length})
+          </div>
+          ${years.map(y => {
+            const safeY = String(y).replace(/'/g, "\\'");
+            return `
+            <div class="tg-year-pill-card" onclick="selectPaperYearCard('${safeY}', this)"
+                 style="cursor:pointer; padding:10px 16px; border-radius:10px; border:1.5px solid #CBD5E1; background:#FFFFFF; color:#1E1B4B; font-weight:800; font-size:13px;">
+              📅 ${y} <span style="font-weight:600; color:#64748B; font-size:11.5px;">(${yearCounts[y]})</span>
+            </div>`;
+          }).join("")}
+        </div>
+      `;
+      listContainer.innerHTML = yearBarHtml + listContainer.innerHTML;
+    }
+  };
+})();
