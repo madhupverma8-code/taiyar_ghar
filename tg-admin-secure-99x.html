@@ -124,6 +124,7 @@
       <div class="nav-item" id="nav-updates" onclick="switchAdminTab('updates')">10. CA, Jobs &amp; Notes</div>
       <div class="nav-item" id="nav-banners" onclick="switchAdminTab('banners')">11. Promo Banners</div>
       <div class="nav-item" id="nav-settings" onclick="switchAdminTab('settings')">12. Pricing &amp; Settings</div>
+      <div class="nav-item" id="nav-master" onclick="switchAdminTab('master')">13. Master Structure &amp; Test Types</div>
       <div style="margin-top:auto; padding-top:12px;">
         <button class="btn btn-outline" style="width:100%; background:#1e293b; color:#e2e8f0; border-color:#334155;" onclick="logoutAdmin()">Logout</button>
       </div>
@@ -569,6 +570,66 @@
         </div>
       </div>
 
+    
+      <!-- 13. MASTER STRUCTURE & DYNAMIC TEST TYPES (ADDITIVE V50) -->
+      <section id="tab-master" class="tab-section hidden">
+        <div class="panel-card" style="border-left:4px solid #4f46e5;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0;">13. Master Structure &amp; Dynamic Test Types (Cloudflare D1)</h3>
+              <p style="font-size:12.5px; color:#64748b; margin:4px 0 0;">Yahan se sabhi Test Types (8+ dynamic cards), Exams, Subjects aur Chapters control karein. Save karte hi Uploader dropdown aur Student portal dono sync ho jayenge.</p>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <span id="msSaveStatus" style="font-size:12.5px; font-weight:700;"></span>
+              <button type="button" class="btn btn-primary" onclick="saveMasterStructureToD1()">Save All Master Settings</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- A. Dynamic Test Types Manager -->
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <h3 style="margin:0;">A. Dynamic Test Types Manager (Edit / Add New / Folder Style)</h3>
+            <button type="button" class="btn btn-outline btn-sm" onclick="addMasterTestTypeRow()">+ Add New Test Type</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:70px;">Icon</th>
+                  <th>Test Type / Card Name</th>
+                  <th style="width:220px;">Folder Style (Andar Kya Khulega)</th>
+                  <th style="width:90px;">Active</th>
+                  <th style="width:80px;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="msTestTypesTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- B. Exam -> Subject -> Chapter Master Manager -->
+        <div class="panel-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <h3 style="margin:0;">B. Exam → Subject → Chapter Structure</h3>
+          </div>
+          <div class="form-row" style="margin-bottom:12px;">
+            <div>
+              <label>Main Category *</label>
+              <input type="text" id="msNewMainCat" placeholder="e.g., Railway Exams, SSC Exams, UP Police" />
+            </div>
+            <div>
+              <label>Sub-Exam Name *</label>
+              <input type="text" id="msNewSubCat" placeholder="e.g., RRB Group D, SSC CGL, UP Police Constable" />
+            </div>
+            <div style="display:flex; align-items:flex-end;">
+              <button type="button" class="btn btn-primary" style="width:100%;" onclick="addMasterExamEntry()">+ Add / Select Exam</button>
+            </div>
+          </div>
+          <div id="msExamsAccordion"></div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -622,6 +683,6 @@
   <script src="tg-api-config.js"></script>
   <script src="tg-admin-bridge.js"></script>
   <script src="admin-app-d1-patch.js"></script>
-  <script src="admin-app.js?v=42.0"></script>
+  <script src="admin-app.js?v=50.0"></script>
 </body>
 </html>

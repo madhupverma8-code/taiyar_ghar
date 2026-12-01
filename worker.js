@@ -581,6 +581,70 @@ export default {
       }
 
       // Public GET & Admin POST for Pro Pass Pricing & Global Settings (Dedicated Table)
+      
+      // Public GET & Admin POST for Master Structure (Dynamic Test Types, Exams, Subjects, Chapters)
+      if (path === "/api/settings/master-structure") {
+        await env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS app_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_json TEXT,
+            updated_at TEXT
+          )`
+        ).run();
+
+        const DEFAULT_MASTER = {
+          testTypes: [
+            { id: "full_length", name: "Full Length Mock Test", icon: "✅", folderStyle: "direct", enabled: true },
+            { id: "mini_mock", name: "Mini Mock / Speed Booster", icon: "⚡", folderStyle: "direct", enabled: true },
+            { id: "chapter_wise", name: "Chapter / Topic-wise Test", icon: "📚", folderStyle: "subject_chapter", enabled: true },
+            { id: "pyp", name: "Previous Year Paper (PYP)", icon: "📋", folderStyle: "year", enabled: true },
+            { id: "sectional", name: "Sectional / Subject Test", icon: "📝", folderStyle: "subject", enabled: true },
+            { id: "ncert_quiz", name: "NCERT / Foundation Quiz", icon: "⭐", folderStyle: "subject_chapter", enabled: true },
+            { id: "memory_based", name: "Memory Based Paper", icon: "📄", folderStyle: "year", enabled: true },
+            { id: "ca_static", name: "Current Affairs & Static GK", icon: "🌍", folderStyle: "month_topic", enabled: true }
+          ],
+          exams: [
+            {
+              mainCat: "Railway Exams",
+              subCat: "RRB Group D",
+              enabledTestTypes: ["full_length", "mini_mock", "chapter_wise", "pyp", "sectional"],
+              subjects: [
+                { name: "Reasoning", chapters: ["Analogy", "Coding-Decoding", "Series", "Syllogism", "Blood Relation"] },
+                { name: "Mathematics", chapters: ["Number System", "Percentage", "Profit & Loss", "Ratio & Proportion", "Time & Work"] },
+                { name: "Science", chapters: ["Physics - Motion & Force", "Physics - Light & Electricity", "Chemistry - Periodic Table", "Biology - Human Body"] },
+                { name: "GK + CA", chapters: ["Static GK", "Indian Polity", "Indian History", "Current Affairs"] }
+              ]
+            }
+          ]
+        };
+
+        if (request.method === "GET") {
+          const row = await env.DB.prepare(
+            "SELECT setting_json FROM app_settings WHERE setting_key = 'master_structure'"
+          ).first();
+          const saved = row ? parseJsonSafe(row.setting_json, null) : null;
+          const structure = (saved && Array.isArray(saved.testTypes)) ? saved : DEFAULT_MASTER;
+          return jsonResponse({ ok: true, structure });
+        }
+
+        if (request.method === "POST") {
+          if (!isAuthorizedAdmin(request, env)) {
+            return jsonResponse({ ok: false, error: "Unauthorized admin key" }, 401);
+          }
+          const body = await request.json();
+          const clean = {
+            testTypes: Array.isArray(body.testTypes) ? body.testTypes : DEFAULT_MASTER.testTypes,
+            exams: Array.isArray(body.exams) ? body.exams : [],
+            updatedAt: new Date().toISOString()
+          };
+          await env.DB.prepare(
+            `INSERT OR REPLACE INTO app_settings (setting_key, setting_json, updated_at)
+             VALUES ('master_structure', ?, datetime('now'))`
+          ).bind(JSON.stringify(clean)).run();
+          return jsonResponse({ ok: true, structure: clean });
+        }
+      }
+
       if (path === "/api/settings/pricing") {
         await env.DB.prepare(
           `CREATE TABLE IF NOT EXISTS app_settings (
@@ -970,6 +1034,8 @@ export default {
           sectionalMode: Boolean(body.sectional_mode),
           sectionalConfig: Array.isArray(body.sectional_config) ? body.sectional_config : [],
           paperYear: String(body.paper_year || body.paperYear || "").trim(),
+          subjectName: String(body.subject_name || body.subjectName || "").trim(),
+          chapterName: String(body.chapter_name || body.chapterName || "").trim(),
           questionCount: Array.isArray(body.questions) ? body.questions.length : 0,
           questions: Array.isArray(body.questions) ? body.questions : []
         };

@@ -4059,3 +4059,395 @@ window.exportAllDataExcel = async function (type) {
     }
   } catch (e) {}
 })();
+
+
+
+// =========================================================================
+// PHASE 1 (V50): MASTER STRUCTURE SETTINGS + ZERO-TYPO UPLOADER DROPDOWNS
+// Strictly Additive — Does NOT disturb any existing tab or upload function
+// =========================================================================
+(function initMasterStructurePhase1V50() {
+  const DEFAULT_MASTER_V50 = {
+    testTypes: [
+      { id: "full_length", name: "Full Length Mock Test", icon: "✅", folderStyle: "direct", enabled: true },
+      { id: "mini_mock", name: "Mini Mock / Speed Booster", icon: "⚡", folderStyle: "direct", enabled: true },
+      { id: "chapter_wise", name: "Chapter / Topic-wise Test", icon: "📚", folderStyle: "subject_chapter", enabled: true },
+      { id: "pyp", name: "Previous Year Paper (PYP)", icon: "📋", folderStyle: "year", enabled: true },
+      { id: "sectional", name: "Sectional / Subject Test", icon: "📝", folderStyle: "subject", enabled: true },
+      { id: "ncert_quiz", name: "NCERT / Foundation Quiz", icon: "⭐", folderStyle: "subject_chapter", enabled: true },
+      { id: "memory_based", name: "Memory Based Paper", icon: "📄", folderStyle: "year", enabled: true },
+      { id: "ca_static", name: "Current Affairs & Static GK", icon: "🌍", folderStyle: "month_topic", enabled: true }
+    ],
+    exams: [
+      {
+        mainCat: "Railway Exams",
+        subCat: "RRB Group D",
+        enabledTestTypes: ["full_length", "mini_mock", "chapter_wise", "pyp", "sectional"],
+        subjects: [
+          { name: "Reasoning", chapters: ["Analogy", "Coding-Decoding", "Series", "Syllogism", "Blood Relation"] },
+          { name: "Mathematics", chapters: ["Number System", "Percentage", "Profit & Loss", "Ratio & Proportion", "Time & Work"] },
+          { name: "Science", chapters: ["Physics - Motion & Force", "Physics - Light & Electricity", "Chemistry - Periodic Table", "Biology - Human Body"] },
+          { name: "GK + CA", chapters: ["Static GK", "Indian Polity", "Indian History", "Current Affairs"] }
+        ]
+      }
+    ]
+  };
+
+  let masterState = JSON.parse(JSON.stringify(DEFAULT_MASTER_V50));
+  let masterLoadedOnce = false;
+
+  function getApiBase() {
+    return (window.TAIYARIGHAR_CONFIG?.API_BASE_URL || "https://taiyarighar-api.taiyarighar.workers.dev").replace(/\/+$/, "");
+  }
+
+  function getAdminKey() {
+    return localStorage.getItem("tg_admin_api_key") || window.TG_ADMIN_KEY || "";
+  }
+
+  function escHtml(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  async function fetchMasterStructureFromD1() {
+    try {
+      const res = await fetch(getApiBase() + "/api/settings/master-structure?_t=" + Date.now()).then(r => r.json());
+      if (res && res.ok && res.structure && Array.isArray(res.structure.testTypes)) {
+        masterState = res.structure;
+        if (!Array.isArray(masterState.exams)) masterState.exams = [];
+      }
+    } catch (e) {
+      console.warn("Master structure load fallback:", e);
+    }
+    masterLoadedOnce = true;
+    renderMasterTestTypesTable();
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  }
+
+  function renderMasterTestTypesTable() {
+    const tb = document.getElementById("msTestTypesTbody");
+    if (!tb) return;
+    tb.innerHTML = masterState.testTypes.map((tt, idx) => `
+      <tr>
+        <td><input type="text" value="${escHtml(tt.icon || "📝")}" style="width:54px; text-align:center;" onchange="window._msUpdateTT(${idx}, 'icon', this.value)" /></td>
+        <td><input type="text" value="${escHtml(tt.name)}" style="width:100%;" onchange="window._msUpdateTT(${idx}, 'name', this.value)" /></td>
+        <td>
+          <select style="width:100%;" onchange="window._msUpdateTT(${idx}, 'folderStyle', this.value)">
+            <option value="direct" ${tt.folderStyle === "direct" ? "selected" : ""}>Direct Test List</option>
+            <option value="year" ${tt.folderStyle === "year" ? "selected" : ""}>Year-Wise Folders (2025, 2024...)</option>
+            <option value="subject" ${tt.folderStyle === "subject" ? "selected" : ""}>Subject-Wise Folders</option>
+            <option value="subject_chapter" ${tt.folderStyle === "subject_chapter" ? "selected" : ""}>Subject → Chapter-Wise Folders</option>
+            <option value="month_topic" ${tt.folderStyle === "month_topic" ? "selected" : ""}>Month / Topic-Wise Folders</option>
+          </select>
+        </td>
+        <td style="text-align:center;">
+          <input type="checkbox" ${tt.enabled !== false ? "checked" : ""} onchange="window._msUpdateTT(${idx}, 'enabled', this.checked)" />
+        </td>
+        <td>
+          <button type="button" class="btn btn-outline btn-sm" style="color:#dc2626;" onclick="window._msDeleteTT(${idx})">Delete</button>
+        </td>
+      </tr>
+    `).join("");
+  }
+
+  window._msUpdateTT = function (idx, field, val) {
+    if (!masterState.testTypes[idx]) return;
+    masterState.testTypes[idx][field] = val;
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window._msDeleteTT = function (idx) {
+    if (!confirm("Is Test Type ko remove karna hai?")) return;
+    masterState.testTypes.splice(idx, 1);
+    renderMasterTestTypesTable();
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window.addMasterTestTypeRow = function () {
+    const newId = "custom_" + Date.now().toString(36);
+    masterState.testTypes.push({
+      id: newId,
+      name: "New Test Type",
+      icon: "🎯",
+      folderStyle: "direct",
+      enabled: true
+    });
+    renderMasterTestTypesTable();
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  function renderMasterExamsAccordion() {
+    const wrap = document.getElementById("msExamsAccordion");
+    if (!wrap) return;
+    if (!masterState.exams.length) {
+      wrap.innerHTML = `<div style="padding:14px; color:#64748b; background:#f8fafc; border-radius:8px;">Abhi koi Exam structure add nahi hai. Upar se Main Category aur Sub-Exam add karein.</div>`;
+      return;
+    }
+
+    wrap.innerHTML = masterState.exams.map((ex, exIdx) => {
+      const enabledSet = new Set(Array.isArray(ex.enabledTestTypes) ? ex.enabledTestTypes : []);
+      const subjects = Array.isArray(ex.subjects) ? ex.subjects : [];
+      return `
+        <div style="border:1px solid #cbd5e1; border-radius:10px; padding:14px; margin-bottom:12px; background:#f8fafc;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <strong style="font-size:15px; color:#1e1b4b;">${escHtml(ex.mainCat)} → ${escHtml(ex.subCat)}</strong>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" style="color:#dc2626;" onclick="window._msDeleteExam(${exIdx})">Remove Exam</button>
+          </div>
+
+          <div style="margin-bottom:10px;">
+            <div style="font-size:12px; font-weight:700; color:#334155; margin-bottom:6px;">Enabled Test Type Cards for ${escHtml(ex.subCat)}:</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              ${masterState.testTypes.filter(t => t.enabled !== false).map(tt => `
+                <label style="display:inline-flex; align-items:center; gap:5px; background:#ffffff; border:1px solid #cbd5e1; padding:4px 9px; border-radius:6px; font-size:12px; cursor:pointer;">
+                  <input type="checkbox" ${enabledSet.has(tt.id) ? "checked" : ""} onchange="window._msToggleExamTT(${exIdx}, '${escHtml(tt.id)}', this.checked)" />
+                  <span>${escHtml(tt.icon)} ${escHtml(tt.name)}</span>
+                </label>
+              `).join("")}
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:12px; font-weight:700; color:#334155;">Subjects &amp; Chapters (Comma-separated Chapters):</span>
+              <button type="button" class="btn btn-outline btn-sm" onclick="window._msAddSubject(${exIdx})">+ Add Subject</button>
+            </div>
+            ${subjects.map((sub, subIdx) => `
+              <div style="display:grid; grid-template-columns:200px 1fr 74px; gap:8px; margin-bottom:6px; align-items:center;">
+                <input type="text" value="${escHtml(sub.name)}" placeholder="Subject Name" onchange="window._msUpdateSubject(${exIdx}, ${subIdx}, 'name', this.value)" />
+                <input type="text" value="${escHtml((sub.chapters || []).join(', '))}" placeholder="Chapters (comma separated, e.g., Analogy, Series, Syllogism)" onchange="window._msUpdateSubject(${exIdx}, ${subIdx}, 'chapters', this.value)" />
+                <button type="button" class="btn btn-outline btn-sm" style="color:#dc2626;" onclick="window._msDeleteSubject(${exIdx}, ${subIdx})">Del</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.addMasterExamEntry = function () {
+    const m = (document.getElementById("msNewMainCat")?.value || "").trim();
+    const s = (document.getElementById("msNewSubCat")?.value || "").trim();
+    if (!m || !s) return alert("Main Category aur Sub-Exam dono likhein.");
+    const exists = masterState.exams.some(e => e.mainCat.toLowerCase() === m.toLowerCase() && e.subCat.toLowerCase() === s.toLowerCase());
+    if (exists) return alert("Yeh Exam pehle se list mein hai.");
+    masterState.exams.push({
+      mainCat: m,
+      subCat: s,
+      enabledTestTypes: masterState.testTypes.filter(t => t.enabled !== false).slice(0, 5).map(t => t.id),
+      subjects: [
+        { name: "Reasoning", chapters: [] },
+        { name: "Mathematics", chapters: [] },
+        { name: "General Science", chapters: [] },
+        { name: "GK & Current Affairs", chapters: [] }
+      ]
+    });
+    document.getElementById("msNewMainCat").value = "";
+    document.getElementById("msNewSubCat").value = "";
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window._msDeleteExam = function (exIdx) {
+    if (!confirm("Is exam ka master structure remove karna hai?")) return;
+    masterState.exams.splice(exIdx, 1);
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window._msToggleExamTT = function (exIdx, ttId, checked) {
+    const ex = masterState.exams[exIdx];
+    if (!ex) return;
+    const set = new Set(Array.isArray(ex.enabledTestTypes) ? ex.enabledTestTypes : []);
+    if (checked) set.add(ttId); else set.delete(ttId);
+    ex.enabledTestTypes = Array.from(set);
+  };
+
+  window._msAddSubject = function (exIdx) {
+    const ex = masterState.exams[exIdx];
+    if (!ex) return;
+    if (!Array.isArray(ex.subjects)) ex.subjects = [];
+    ex.subjects.push({ name: "New Subject", chapters: [] });
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window._msUpdateSubject = function (exIdx, subIdx, field, val) {
+    const sub = masterState.exams[exIdx]?.subjects?.[subIdx];
+    if (!sub) return;
+    if (field === "name") sub.name = String(val || "").trim();
+    if (field === "chapters") sub.chapters = String(val || "").split(",").map(x => x.trim()).filter(Boolean);
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window._msDeleteSubject = function (exIdx, subIdx) {
+    masterState.exams[exIdx]?.subjects?.splice(subIdx, 1);
+    renderMasterExamsAccordion();
+    refreshUploaderQuickPickDropdowns();
+  };
+
+  window.saveMasterStructureToD1 = async function () {
+    const stEl = document.getElementById("msSaveStatus");
+    if (stEl) { stEl.style.color = "#1d4ed8"; stEl.innerText = "Saving to Cloudflare D1..."; }
+    try {
+      const res = await fetch(getApiBase() + "/api/settings/master-structure", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Admin-Key": getAdminKey()
+        },
+        body: JSON.stringify(masterState)
+      }).then(r => r.json());
+      if (!res || !res.ok) throw new Error((res && res.error) || "Save failed");
+      if (stEl) { stEl.style.color = "#15803d"; stEl.innerText = "✅ Saved to D1!"; }
+      refreshUploaderQuickPickDropdowns();
+    } catch (e) {
+      if (stEl) { stEl.style.color = "#dc2626"; stEl.innerText = "Error: " + e.message; }
+    }
+  };
+
+  // Inject Non-Destructive Quick-Pick Dropdown Bar inside Tab 3 (Mock & Live Test Uploader)
+  function injectUploaderQuickPickBar() {
+    const tTitleEl = document.getElementById("tTitle");
+    if (!tTitleEl || document.getElementById("tgMasterQuickPickBar")) return;
+    const panelCard = tTitleEl.closest(".panel-card");
+    if (!panelCard) return;
+
+    const bar = document.createElement("div");
+    bar.id = "tgMasterQuickPickBar";
+    bar.style = "background:#eef2ff; border:1px solid #c7d2fe; border-radius:10px; padding:12px 14px; margin-bottom:14px;";
+    bar.innerHTML = `
+      <div style="font-size:12px; font-weight:700; color:#3730a3; margin-bottom:8px;">⚡ Quick Pick from Master Settings (Zero Spelling Mistake — Auto-fills Category, Sub-Exam, Card, Subject &amp; Chapter)</div>
+      <div class="form-row" style="margin-bottom:0;">
+        <div>
+          <label>1. Exam (Category → Sub-Exam)</label>
+          <select id="qpExamSelect" onchange="window._qpOnExamChange()"></select>
+        </div>
+        <div>
+          <label>2. Test Type / Card</label>
+          <select id="qpTestTypeSelect" onchange="window._qpOnTestTypeChange()"></select>
+        </div>
+        <div>
+          <label>3. Subject (For Sectional / Chapter Test)</label>
+          <select id="qpSubjectSelect" onchange="window._qpOnSubjectChange()"></select>
+        </div>
+        <div>
+          <label>4. Chapter (For Chapter-Wise Test)</label>
+          <select id="qpChapterSelect"></select>
+        </div>
+      </div>
+    `;
+    const firstFormRow = panelCard.querySelector(".form-row");
+    if (firstFormRow) panelCard.insertBefore(bar, firstFormRow);
+    refreshUploaderQuickPickDropdowns();
+  }
+
+  function refreshUploaderQuickPickDropdowns() {
+    const exSel = document.getElementById("qpExamSelect");
+    const ttSel = document.getElementById("qpTestTypeSelect");
+    if (!exSel || !ttSel) return;
+
+    exSel.innerHTML = `<option value="">-- Select Exam from Master --</option>` +
+      masterState.exams.map((e, i) => `<option value="${i}">${escHtml(e.mainCat)} → ${escHtml(e.subCat)}</option>`).join("");
+
+    ttSel.innerHTML = `<option value="">-- Select Test Type --</option>` +
+      masterState.testTypes.filter(t => t.enabled !== false).map(t => `<option value="${escHtml(t.name)}">${escHtml(t.icon)} ${escHtml(t.name)}</option>`).join("");
+
+    window._qpOnExamChange();
+  }
+
+  window._qpOnExamChange = function () {
+    const exIdx = document.getElementById("qpExamSelect")?.value;
+    const subSel = document.getElementById("qpSubjectSelect");
+    const chSel = document.getElementById("qpChapterSelect");
+    if (!subSel || !chSel) return;
+
+    if (exIdx === "" || !masterState.exams[exIdx]) {
+      subSel.innerHTML = `<option value="">-- Optional Subject --</option>`;
+      chSel.innerHTML = `<option value="">-- Optional Chapter --</option>`;
+      return;
+    }
+    const ex = masterState.exams[exIdx];
+    const catInp = document.getElementById("tCat");
+    const subInp = document.getElementById("tSubCat");
+    if (catInp) catInp.value = ex.mainCat;
+    if (subInp) subInp.value = ex.subCat;
+
+    subSel.innerHTML = `<option value="">-- Select Subject (Optional) --</option>` +
+      (ex.subjects || []).map((s, i) => `<option value="${escHtml(s.name)}" data-idx="${i}">${escHtml(s.name)}</option>`).join("");
+    chSel.innerHTML = `<option value="">-- Select Chapter (Optional) --</option>`;
+  };
+
+  window._qpOnTestTypeChange = function () {
+    const val = document.getElementById("qpTestTypeSelect")?.value || "";
+    const cardInp = document.getElementById("tExamTypeCard") || document.querySelector('input[placeholder*="Full Length"]');
+    if (cardInp && val) cardInp.value = val;
+  };
+
+  window._qpOnSubjectChange = function () {
+    const exIdx = document.getElementById("qpExamSelect")?.value;
+    const subName = document.getElementById("qpSubjectSelect")?.value || "";
+    const chSel = document.getElementById("qpChapterSelect");
+    if (!chSel) return;
+    const ex = masterState.exams[exIdx];
+    const subObj = (ex?.subjects || []).find(s => s.name === subName);
+    chSel.innerHTML = `<option value="">-- Select Chapter (Optional) --</option>` +
+      ((subObj && subObj.chapters) || []).map(ch => `<option value="${escHtml(ch)}">${escHtml(ch)}</option>`).join("");
+  };
+
+  // Hook TG_ADMIN_API.saveMockTest so selected Subject & Chapter are saved in D1 metadata automatically
+  function hookSaveMockTestForSubjectChapter() {
+    if (!window.TG_ADMIN_API || typeof window.TG_ADMIN_API.saveMockTest !== "function" || window.TG_ADMIN_API._v50Hooked) return;
+    const origSave = window.TG_ADMIN_API.saveMockTest;
+    window.TG_ADMIN_API.saveMockTest = async function (payload) {
+      const subName = (document.getElementById("qpSubjectSelect")?.value || "").trim();
+      const chName = (document.getElementById("qpChapterSelect")?.value || "").trim();
+      if (subName || chName) {
+        payload.subject_name = subName;
+        payload.chapter_name = chName;
+        try {
+          const parsed = JSON.parse(payload.title_hi || "{}");
+          if (subName) parsed.subjectName = subName;
+          if (chName) parsed.chapterName = chName;
+          payload.title_hi = JSON.stringify(parsed);
+        } catch {}
+      }
+      return origSave.call(this, payload);
+    };
+    window.TG_ADMIN_API._v50Hooked = true;
+  }
+
+  // Hook switchAdminTab safely so tab 'master' works seamlessly alongside tabs 1-12
+  const origSwitch = window.switchAdminTab;
+  if (typeof origSwitch === "function") {
+    window.switchAdminTab = function (tabKey) {
+      if (tabKey === "master") {
+        document.querySelectorAll(".nav-item").forEach(el => el.classList.remove("active"));
+        document.getElementById("nav-master")?.classList.add("active");
+        const topTitle = document.getElementById("topbarTitle");
+        if (topTitle) topTitle.innerText = "13. Master Structure & Dynamic Test Types";
+        document.querySelectorAll(".tab-section").forEach(el => el.classList.add("hidden"));
+        document.getElementById("tab-master")?.classList.remove("hidden");
+        if (!masterLoadedOnce) fetchMasterStructureFromD1();
+        return;
+      }
+      const res = origSwitch.apply(this, arguments);
+      document.getElementById("tab-master")?.classList.add("hidden");
+      if (tabKey === "tests") {
+        injectUploaderQuickPickBar();
+        if (!masterLoadedOnce) fetchMasterStructureFromD1();
+        hookSaveMockTestForSubjectChapter();
+      }
+      return res;
+    };
+  }
+
+  setTimeout(() => {
+    injectUploaderQuickPickBar();
+    hookSaveMockTestForSubjectChapter();
+    fetchMasterStructureFromD1();
+  }, 1200);
+})();
